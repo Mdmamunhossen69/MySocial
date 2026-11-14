@@ -45,7 +45,7 @@ test('/admins can only be written by a super admin, never for oneself, never for
 });
 
 test('staff-only collections have no open writes', () => {
-  for (const name of ['admins', 'adminLogs', 'settings', 'announcements', 'deletionRequests', 'system', 'botRunners', 'botState']) {
+  for (const name of ['admins', 'adminLogs', 'settings', 'announcements', 'deletionRequests', 'system', 'botRunners', 'botState', 'botBrains']) {
     for (const a of allows(block(name))) {
       if (!a.ops.some((o) => ['create', 'update', 'delete', 'write'].includes(o))) continue;
       assert.notEqual(a.cond.trim(), 'true', `${name}: open write`);
@@ -55,6 +55,14 @@ test('staff-only collections have no open writes', () => {
   assert.match(block('adminLogs'), /allow update, delete: if false;/, 'logs are immutable');
   assert.match(block('system'), /allow write: if false;/);
   assert.match(block('botRunners'), /allow write: if false;/);
+});
+
+test('botBrains: only the three pilot bots, only the runner writes (kill switch applies), nobody but a super admin can read or reset', () => {
+  const b = block('botBrains');
+  assert.match(b, /isPilotBrain\(botId\)/); assert.match(fn('isPilotBrain'), /\['bot_01', 'bot_17', 'bot_19'\]/);
+  assert.match(b, /allow create, update: if runnerOn\(\)/); assert.match(b, /request\.resource\.data\.botId == botId/);
+  assert.match(b, /hasOnly\(\['v', 'botId', 'own', 'people', 'counters', 'updatedAt'\]\)/);
+  assert.match(b, /allow read: if isBotRunner\(\) \|\| isSuper\(\);/); assert.match(b, /allow delete: if isSuper\(\);/);
 });
 
 test('permanent deletion requests: super admin only, never staff or bots', () => {

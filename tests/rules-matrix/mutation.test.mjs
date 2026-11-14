@@ -13,6 +13,12 @@ const failures = (text) => {
 };
 
 const MUTATIONS = [
+  ['any bot may get a memory document', "&& isPilotBrain(botId)\n", ""],
+  ['a memory may be saved under another bot label', "&& request.resource.data.botId == botId\n", ""],
+  ['memory documents accept any field', "request.resource.data.keys().hasOnly(['v', 'botId', 'own', 'people', 'counters', 'updatedAt'])", "true"],
+  ['memory has no people limit', "        && request.resource.data.people.size() <= 60;", "        && true;"],
+  ['admins can read bot memory', "allow read: if isBotRunner() || isSuper();\n      allow create, update: if runnerOn()\n        && isPilotBrain", "allow read: if isBotRunner() || isStaff();\n      allow create, update: if runnerOn()\n        && isPilotBrain"],
+  ['the runner may delete memory', "      allow delete: if isSuper();\n    }\n    // \"Please answer", "      allow delete: if isSuper() || isBotRunner();\n    }\n    // \"Please answer"],
   ['role-less admin doc becomes super admin again', ".get('role', 'none')", ".get('role', 'super_admin')"],
   ['unknown role counts as staff', "signedIn() && roleOf() in ['super_admin', 'admin', 'moderator']", "signedIn() && exists(/databases/$(database)/documents/admins/$(request.auth.uid))"],
   ['bot comments may skip the AI flag', "            && request.resource.data.get('ai', false) == true // bot content must always be flagged as AI\n            && textOk(request.resource.data.text, 2000)", "            && textOk(request.resource.data.text, 2000)"],

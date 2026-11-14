@@ -195,6 +195,25 @@ service cloud.firestore {
       allow read: if isBotRunner();
       allow write: if runnerOn();
     }
+    // Independent memory of ONE smart pilot bot (see js/brain/memory.js). It holds only ids, counters and flags, never message
+    // text. Only the three pilot bots have one. Only the runner writes it (and only while the kill switch is on);
+    // only the runner and a super_admin can read it (it lists which users talked to the bot). A super_admin can reset it.
+    function isPilotBrain(id) {
+      return id in ['bot_01', 'bot_17', 'bot_19'];
+    }
+    match /botBrains/{botId} {
+      allow read: if isBotRunner() || isSuper();
+      allow create, update: if runnerOn()
+        && isPilotBrain(botId)
+        && request.resource.data.keys().hasOnly(['v', 'botId', 'own', 'people', 'counters', 'updatedAt'])
+        && request.resource.data.botId == botId
+        && request.resource.data.v == 1
+        && request.resource.data.own is map
+        && request.resource.data.counters is map
+        && request.resource.data.people is map
+        && request.resource.data.people.size() <= 60;
+      allow delete: if isSuper();
+    }
     // "Please answer my message": a POINTER to a chat message, never a copy of its text. The scheduled job reads the
     // message from the chat itself, answers, then blanks and deletes the row. Only the runner and a super_admin can
     // read it (moderators and ordinary admins cannot).

@@ -12,7 +12,7 @@
 //   5. mark the request done + write an admin log entry
 //
 // Deleted: Auth user, users/{uid} (+saved), their posts (+comments), reels, stories, friend requests,
-// friendships, follows, notifications (to/from), bot-chat inbox, private chats (+messages), groups they alone belong to.
+// friendships, follows, notifications (to/from), bot-chat inbox, the person's entry in each pilot bot's memory (botBrains), private chats (+messages), groups they alone belong to.
 // Removed from: group chats and shared groups (membership only).
 // NOT removed (honest limits): comments they wrote on OTHER people's posts, their reaction on others' posts,
 // copies of their name inside other people's documents (shared posts, chat previews), reports about them,
@@ -21,6 +21,7 @@
 //
 // Env: FIREBASE_SERVICE_ACCOUNT, DRY_RUN=1, FS_URL, IDT_URL, TOKEN_URL (the last three are for tests).
 import { createClient, eq, arrayContains } from './lib/firestore-rest.mjs';
+import { PILOT_BOT_IDS } from '../js/brain/vocab.js';
 import { parseServiceAccount, makeTokenGetter } from './lib/google-auth.mjs';
 
 const RAW = process.env.FIREBASE_SERVICE_ACCOUNT;
@@ -86,6 +87,13 @@ async function purge(uid) {
   await drain('notifications', 'notifications', eq('to', uid));
   await drain('notifications', 'notifications', eq('from', uid));
   await drain('botInbox', 'botInbox', eq('fromUid', uid));
+  // the smart pilot bots keep their own memory (botBrains/{botId}); the person is removed from every one of them
+  for (const botId of PILOT_BOT_IDS) {
+    const d = await fs.get(`botBrains/${botId}`);
+    if (!d || !d.people || typeof d.people !== 'object' || !(uid in d.people)) continue;
+    if (!DRY) { const { id, path, ...doc } = d; void id; void path; delete doc.people[uid]; await fs.set(`botBrains/${botId}`, doc); }
+    add('botMemories', 1);
+  }
   add('saved', await dropCollection(`users/${uid}/saved`));
 
   // chats: private chats are deleted with their messages; group chats only lose this member

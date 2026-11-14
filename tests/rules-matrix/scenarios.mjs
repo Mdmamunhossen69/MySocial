@@ -49,6 +49,7 @@ export const SEED = {
   'admins/leg': { enabled: true }, 'admins/bad': { role: 'owner' },
   'botRunners/run': { enabled: true },
   'botState/runner': { used: '{}' },
+  'botBrains/bot_01': { v: 1, botId: 'bot_01', own: { recentFp: [], commented: [], used: [], posted: [], trivia: null }, people: { u1: { n: 1, last: 1 } }, counters: { day: '', posts: 0 }, updatedAt: 1 },
   // an OLD-shape row (still holds a text) and rows of the new pointer shape in different states
   'botInbox/i1': { fromUid: 'u1', botId: 'bot_01', text: 'hi', handled: false, chatId: 'bot_01_u1', createdAt: T(-3600e3) },
   'botInbox/i_ptr': { fromUid: 'u1', botId: 'bot_01', messageId: 'pm', handled: false, chatId: 'bot_01_u1', createdAt: T(-3600e3) },
@@ -251,6 +252,21 @@ cap('AI bots', 'Edit a bot activity log', 'update', 'botLogs/bl1', { text: 'chan
 cap('AI bots', 'Delete a bot activity log', 'delete', 'botLogs/bl1', null, ADM);
 cap('AI bots', 'Read the runner state', 'get', 'botState/runner', null, ['runner']);
 cap('AI bots', 'Write the runner state', 'update', 'botState/runner', { used: '{"bot_01":["en:0"]}' }, ['runner']);
+const brain = (id, extra = {}) => ({ v: 1, botId: id, own: { recentFp: [], commented: [], used: [], posted: [], trivia: null }, people: {}, counters: { day: '', posts: 0 }, updatedAt: 2, ...extra });
+cap('Smart bot memory', 'Read a pilot bot memory', 'get', 'botBrains/bot_01', null, ['runner', 'super']);
+cap('Smart bot memory', 'Update a pilot bot memory (own document, valid shape)', 'update', 'botBrains/bot_01', brain('bot_01'), ['runner']);
+cap('Smart bot memory', 'Create the memory of another pilot bot', 'create', 'botBrains/bot_17', brain('bot_17'), ['runner']);
+cap('Smart bot memory', 'Create the memory of the third pilot bot', 'create', 'botBrains/bot_19', brain('bot_19'), ['runner']);
+cap('Smart bot memory', 'Create a memory for a bot that is NOT a pilot', 'create', 'botBrains/bot_02', brain('bot_02'), []);
+cap('Smart bot memory', 'Create a memory for a made-up id', 'create', 'botBrains/bot_99', brain('bot_99'), []);
+cap('Smart bot memory', 'Write bot_17 memory labelled as bot_01 (id mismatch)', 'create', 'botBrains/bot_17', brain('bot_01'), []);
+cap('Smart bot memory', 'Overwrite bot_01 memory labelled as bot_17 (id mismatch)', 'update', 'botBrains/bot_01', brain('bot_17'), []);
+cap('Smart bot memory', 'Memory with an extra field (e.g. free text)', 'update', 'botBrains/bot_01', brain('bot_01', { note: 'private words' }), []);
+cap('Smart bot memory', 'Memory with a wrong version number', 'update', 'botBrains/bot_01', brain('bot_01', { v: 2 }), []);
+cap('Smart bot memory', 'Memory whose people is not a map', 'update', 'botBrains/bot_01', brain('bot_01', { people: ['u1'] }), []);
+cap('Smart bot memory', 'Memory with more than 60 people', 'update', 'botBrains/bot_01', brain('bot_01', { people: Object.fromEntries(Array.from({ length: 61 }, (_, i) => ['user' + i, { n: 1 }])) }), []);
+cap('Smart bot memory', 'Memory with exactly 60 people', 'update', 'botBrains/bot_01', brain('bot_01', { people: Object.fromEntries(Array.from({ length: 60 }, (_, i) => ['user' + i, { n: 1 }])) }), ['runner']);
+cap('Smart bot memory', 'Delete a pilot bot memory (reset)', 'delete', 'botBrains/bot_01', null, ['super']);
 cap('AI bots', 'Read the runner registration', 'get', 'botRunners/run', null, ['runner']);
 cap('AI bots', 'Register a new bot runner', 'create', 'botRunners/u1', { enabled: true }, []);
 

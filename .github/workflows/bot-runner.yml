@@ -1,11 +1,13 @@
 name: AI bot activity
 
-# Makes the 20 AI bots post and comment by themselves.
+# Pilot mode (default): the 3 smart AI bots (bot_01, bot_17, bot_19) post and comment by themselves; the other 20 bots are paused.
+# Each smart bot posts at most once per day (Asia/Dhaka, 08:00-22:00), so the job runs every hour and the code decides whether it is
+# a bot's turn. It never acts while the Admin kill switch (settings/global.botsEnabled) is off.
 # It does nothing until you add the BOT_RUNNER_EMAIL and BOT_RUNNER_PASSWORD repository secrets
 # (see README). Delete a secret or disable this workflow to stop the bots instantly.
 on:
   schedule:
-    - cron: '17 */6 * * *'   # every 6 hours (UTC). Edit to change how often the bots act.
+    - cron: '17 * * * *'   # every hour (UTC). GitHub may start it late. Edit to change how often the bots act.
   workflow_dispatch:
     inputs:
       posts:

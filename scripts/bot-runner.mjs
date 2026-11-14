@@ -21,6 +21,13 @@
 //                    successful reply the row is closed and deleted; after a failure it stays pending (max 5 tries).
 //  Every action is written to botLogs (a code like "chat:greeting", never the user's text).
 //
+// PILOT MODE (default ON, BOT_PILOT_ONLY=0 turns it off): only the three smart pilot bots (bot_01, bot_17, bot_19) act.
+// They use js/brain/* (own rule-based engine, no external AI) with an independent memory in botBrains/{botId}:
+//   * chat: memory changes are applied to a copy; a "forget me" is saved BEFORE the reply, other memory AFTER it
+//   * posts: at most 1 per bot per Dhaka day, never the same entry twice, deterministic post id (a re-run cannot duplicate)
+//   * comments/reactions: only on posts whose author allowed bot engagement, never on sensitive posts, never bot-to-bot
+// The other 20 bots do nothing in pilot mode (their chat rows stay pending, nothing is answered, deleted or skipped).
+//
 // Safety net: a daily read budget (scripts/lib/budget.mjs). BOT_DAILY_READS is a TEMPORARY cap (default 6000), BOT_RUN_READS
 // limits one run (default 500). Soft limit 70% = no new posts/engagement, hard limit = full stop (exit 0).
 //
@@ -31,12 +38,17 @@ import { makeComment, pickReaction, chatReply, nextPostText, relevance, normaliz
 import { firebaseConfig } from '../js/firebase-config.js';
 import { createClient, eq, and, lt } from './lib/firestore-rest.mjs';
 import { Budget, BudgetStop, meter, isQuotaError } from './lib/budget.mjs';
+import { PilotBrains, PilotProvider, answerPilot, isPilot, BrainOwnerError } from './lib/pilot.mjs';
+import { PILOT_BOT_IDS } from '../js/brain/vocab.js';
+import { shouldPostNow, composePost, recordPost, postId, decideEngagement, recordEngagement, recordFailure as brainFailure } from '../js/brain/social.js';
 
 const EMAIL = process.env.BOT_RUNNER_EMAIL;
 const PASSWORD = process.env.BOT_RUNNER_PASSWORD;
 const AUTH_URL = process.env.AUTH_URL || 'https://identitytoolkit.googleapis.com';
 const FS_URL = process.env.FS_URL || 'https://firestore.googleapis.com';
 const DRY = process.env.DRY_RUN === '1';
+const clock = () => (process.env.BOT_NOW && Number.isFinite(Date.parse(process.env.BOT_NOW)) ? Date.parse(process.env.BOT_NOW) : Date.now());   // BOT_NOW: tests only
+const PILOT_ONLY = process.env.BOT_PILOT_ONLY !== '0';   // default ON: only bot_01 / bot_17 / bot_19 act
 
 if (!EMAIL || !PASSWORD) {
   console.log('Bot runner is not configured (BOT_RUNNER_EMAIL / BOT_RUNNER_PASSWORD secrets are missing). Nothing to do.');
@@ -56,6 +68,8 @@ let token = '';
 const budget = Budget.fromEnv();
 const fs = meter(createClient({ projectId: firebaseConfig.projectId, fsUrl: FS_URL, getToken: async () => token }), budget);
 let maintenanceDone = false;
+const brains = new PilotBrains(fs, { dry: DRY });
+const provider = new PilotProvider(fs, { dry: DRY });
 
 async function signIn() {
   const res = await fetch(`${AUTH_URL}/v1/accounts:signInWithPassword?key=${encodeURIComponent(firebaseConfig.apiKey)}`, {
@@ -129,25 +143,30 @@ async function tell(bot, toUid, type, postId, extra) {
 }
 
 // ------------------------------------------------------------ bots + limits
+// a profile document merged with the built-in data for the fields it lacks
+function shapeBot(d) {
+  const base = BOTS.find((b) => b.id === d.id);
+  if (!base && !isBotId(d.id)) return null;
+  return {
+    ...(base || { posts: [], postsBn: [] }),
+    ...d,
+    // post ideas: the ones an admin typed in the panel win over the built-in list
+    posts: Array.isArray(d.ideas) && d.ideas.length ? d.ideas : (base && base.posts) || [],
+    postsBn: Array.isArray(d.ideasBn) && d.ideasBn.length ? d.ideasBn : (base && base.postsBn) || [],
+    interests: Array.isArray(d.interests) && d.interests.length ? d.interests : (base && base.interests) || [],
+    personality: d.personality || (base && base.personality) || 'friendly',
+    lang: d.lang || (base && base.lang) || 'both'
+  };
+}
 async function loadBots() {
+  if (PILOT_ONLY) {   // 3 direct reads instead of a 60-document query
+    const out = [];
+    for (const id of PILOT_BOT_IDS) { const d = await fs.get(`users/${id}`); if (d && d.isBot === true) { const b = shapeBot(d); if (b) out.push(b); } }
+    return out;
+  }
   // Live profile docs (so admin edits apply); fall back to the built-in data for fields a doc lacks.
   const docs = await fs.query({ from: [{ collectionId: 'users' }], where: eq('isBot', true), limit: 60 });
-  const out = [];
-  for (const d of docs) {
-    const base = BOTS.find((b) => b.id === d.id);
-    if (!base && !isBotId(d.id)) continue;
-    out.push({
-      ...(base || { posts: [], postsBn: [] }),
-      ...d,
-      // post ideas: the ones an admin typed in the panel win over the built-in list
-      posts: Array.isArray(d.ideas) && d.ideas.length ? d.ideas : (base && base.posts) || [],
-      postsBn: Array.isArray(d.ideasBn) && d.ideasBn.length ? d.ideasBn : (base && base.postsBn) || [],
-      interests: Array.isArray(d.interests) && d.interests.length ? d.interests : (base && base.interests) || [],
-      personality: d.personality || (base && base.personality) || 'friendly',
-      lang: d.lang || (base && base.lang) || 'both'
-    });
-  }
-  return out;
+  return docs.map(shapeBot).filter(Boolean);
 }
 const limitOf = (bot) => (Number.isFinite(bot.dailyLimit) ? bot.dailyLimit : 6);
 const usedToday = (st, bot) => st.daily.counts[bot.id] || 0;
@@ -218,6 +237,7 @@ async function answerRow(m, bot, st) {
     from: [{ collectionId: 'messages' }],
     orderBy: [{ field: { fieldPath: 'createdAt' }, direction: 'DESCENDING' }], limit: 6
   }, `chats/${m.chatId}`)).reverse();
+  if (isPilot(bot.id)) return answerPilotRow(m, bot, st, text, hist);
   const reply = chatReply({ bot, text, history: hist });
   text = '';
   if (DRY) { console.log(`[dry] chat reply as ${bot.name} (${reply.intent}/${reply.lang})`); return 'answered'; }
@@ -237,6 +257,99 @@ async function answerRow(m, bot, st) {
   return 'answered';
 }
 
+// A pilot bot answers with its own brain and memory (scripts/lib/pilot.mjs). The user's text is passed on and dropped.
+async function answerPilotRow(m, bot, st, text, hist) {
+  if (DRY) { console.log(`[dry] chat reply as ${bot.name} (pilot brain)`); return 'answered'; }
+  const send = async (out) => {
+    try {
+      // fixed id = one reply per row, even if two runs overlap: the second create answers 409 (already replied)
+      await fs.create(`chats/${m.chatId}/messages`, { uid: bot.id, text: out, image: '', ai: true, createdAt: new Date() }, `r_${m.id}`);
+    } catch (e) {
+      if (!/->\s*409\b/.test(String(e.message))) throw e; // a real failure: the caller keeps the row pending
+      console.log(`Row ${m.id} was already answered; closing it.`);
+    }
+    try { await fs.patch(`chats/${m.chatId}`, { lastMessage: { text: out, uid: bot.id }, lastAt: new Date() }); }
+    catch (e) { console.warn(`chat preview not updated (${errCode(e)})`); }
+  };
+  const r = await answerPilot({ brains, provider, bot, uid: m.fromUid, text, history: hist, send, now: clock() });
+  text = '';
+  await log(bot, 'chat', r.quiet ? '' : m.chatId, r.log);   // a code only; safety-related messages are logged without a chat id
+  st.daily.chat[m.fromUid] = (st.daily.chat[m.fromUid] || 0) + 1;
+  await closeAnswered(m);
+  console.log(`Chat reply as ${bot.name} (${r.quiet ? 'safety' : r.intent}/${r.lang})${r.failed ? ' [fallback sentence]' : ''}`);
+  return 'answered';
+}
+
+// ------------------------------------------------------------ pilot: own posts and engagement
+async function pilotPosts(bots, st, stats) {
+  for (const bot of bots) {
+    if (budget.softReached) break;
+    if (bot.active === false || bot.autoPost === false) continue;
+    try {
+      const brain = await brains.load(bot.id);
+      const now = clock();
+      const when = shouldPostNow({ botId: bot.id, brain, now });
+      if (!when.ok) { console.log(`${bot.name}: no post (${when.why})`); continue; }
+      const draft = brains.copy(brain);
+      const p = composePost({ bot, brain: draft, now });
+      if (!p) { console.log(`${bot.name}: no post (no fresh content left)`); continue; }
+      const id = postId(bot.id, now, draft);          // deterministic: a re-run of the same slot answers 409 instead of duplicating
+      let created = true;
+      if (DRY) { console.log(`[dry] post as ${bot.name}: ${p.text}`); continue; }
+      try {
+        await fs.create('posts', { uid: bot.id, authorName: bot.name, text: p.text, image: '', videoUrl: '', visibility: 'public', audience: [], groupId: null, sharedFrom: null, reactions: {}, commentCount: 0, shareCount: 0, createdAt: new Date() }, id);
+      } catch (e) { if (!/->\s*409\b/.test(String(e.message))) throw e; created = false; }
+      recordPost(draft, p, now, bot.id);               // counts the day even when the post already existed
+      await brains.save(bot.id, draft);
+      if (created) { stats.posts++; await log(bot, 'post', id, p.text); console.log(`Posted as ${bot.name} (${id}): ${p.text.slice(0, 70)}`); }
+      else console.log(`${bot.name}: post ${id} already existed; day recorded.`);
+    } catch (e) {
+      if (e instanceof BudgetStop || isQuotaError(e)) throw e;
+      console.warn(`${bot.name}: post failed (${e instanceof BrainOwnerError ? 'brain-owner-mismatch' : errCode(e)}).`);
+      if (!(e instanceof BrainOwnerError)) { try { const b = brains.copy(await brains.load(bot.id)); brainFailure(b, Date.now(), bot.id); await brains.save(bot.id, b); } catch { /* best effort */ } }
+    }
+  }
+}
+
+async function pilotEngagement(bots, recent, optedIn, nEngage, st, stats) {
+  let engaged = 0;
+  const cutoff = Date.now() - 48 * 3600 * 1000;
+  for (const post of shuffle(recent)) {
+    if (engaged >= nEngage || budget.softReached) break;
+    if (post.groupId || post.hidden || post.commentsDisabled || post.sharedFrom) continue;
+    if (post.createdAt && post.createdAt.getTime() < cutoff) continue;
+    if (isBotId(post.uid) || st.engaged.includes(post.id)) continue;      // bot-to-bot stays off for the pilot
+    if (!(await optedIn(post.uid))) continue;                              // the author must have allowed it
+    let chosen = null;
+    for (const bot of bots) {
+      if (bot.active === false || st.commented.includes(`${post.id}:${bot.id}`)) continue;
+      let brain; try { brain = await brains.load(bot.id); } catch { continue; }
+      const draft = brains.copy(brain);
+      const d = decideEngagement({ bot, brain: draft, post: { id: post.id, uid: post.uid, text: post.text, createdAt: post.createdAt ? post.createdAt.getTime() : 0 } });
+      const comment = bot.autoComment === false ? null : d.comment;
+      const reaction = bot.autoReaction === false ? null : d.reaction;
+      if (!comment && !reaction) continue;
+      if (!chosen || (comment && !chosen.comment)) chosen = { bot, draft, comment, reaction };
+      if (comment) break;
+    }
+    if (!chosen) continue;
+    const { bot, draft, comment, reaction } = chosen;                      // at most ONE bot per post
+    try {
+      if (DRY) { console.log(`[dry] ${bot.name} on ${post.id}: ${comment ? 'comment' : ''}${reaction ? ' reaction' : ''}`); continue; }
+      if (comment) { await createComment(bot, post.id, comment.text); stats.comments++; await log(bot, 'comment', post.id, comment.text); await tell(bot, post.uid, 'comment', post.id); }
+      if (reaction) { await react(bot, post.id, reaction); stats.reactions++; await log(bot, 'reaction', post.id, reaction); await tell(bot, post.uid, 'reaction', post.id, reaction); }
+      st.commented.push(`${post.id}:${bot.id}`); st.engaged.push(post.id); engaged++;
+      recordEngagement(draft, post.id, { comment, reaction }, Date.now(), bot.id);
+      try { await brains.save(bot.id, draft); } catch (e) { console.warn(`${bot.name}: memory not saved (${errCode(e)})`); }
+      console.log(`${bot.name} engaged with post ${post.id} (${comment ? 'comment' : 'reaction'})`);
+    } catch (e) {
+      if (e instanceof BudgetStop || isQuotaError(e)) throw e;
+      console.warn(`${bot.name}: engagement failed (${errCode(e)}).`);
+      try { const b = brains.copy(await brains.load(bot.id)); brainFailure(b, Date.now(), bot.id); await brains.save(bot.id, b); } catch { /* best effort */ }
+    }
+  }
+}
+
 // ------------------------------------------------------------ main
 async function work() {
   let nPosts = num(process.env.BOT_POSTS, 1 + rand(2));
@@ -252,7 +365,10 @@ async function work() {
   await maintenance();
 
   // Chat-only runs (BOT_POSTS=0 BOT_COMMENTS=0) exit right away when nobody wrote to a bot: saves free-tier reads.
-  const pending = await fs.query({ from: [{ collectionId: 'botInbox' }], where: eq('handled', false), limit: 25 });
+  // In pilot mode only the pilot bots' rows are fetched (one small query per bot), so rows of the paused bots can never crowd them out.
+  let pending = [];
+  if (PILOT_ONLY) { for (const id of PILOT_BOT_IDS) pending.push(...await fs.query({ from: [{ collectionId: 'botInbox' }], where: and(eq('handled', false), eq('botId', id)), limit: 10 })); }
+  else pending = await fs.query({ from: [{ collectionId: 'botInbox' }], where: eq('handled', false), limit: 25 });
   if (nPosts === 0 && nEngage === 0 && !pending.length) {
     console.log('No new messages for the bots.'); return;
   }
@@ -265,7 +381,8 @@ async function work() {
   const global = (await fs.get('settings/global')) || {};
 
   // 2. auto posts
-  for (const bot of shuffle(bots.filter((b) => b.autoPost !== false && canAct(st, b))).slice(0, nPosts)) {
+  if (PILOT_ONLY) { if (nPosts > 0) await pilotPosts(bots, st, stats); }
+  else for (const bot of shuffle(bots.filter((b) => b.autoPost !== false && canAct(st, b))).slice(0, nPosts)) {
     if (budget.softReached) break;
     const pick = nextPostText(bot, st.used);
     if (!pick) continue;
@@ -293,7 +410,8 @@ async function work() {
       }
       return authorOk.get(uid);
     };
-    for (const post of shuffle(recent)) {
+    if (PILOT_ONLY) await pilotEngagement(bots, recent, optedIn, nEngage, st, stats);
+    else for (const post of shuffle(recent)) {
       if (engaged >= nEngage || budget.softReached) break;
       if (post.groupId || post.hidden || post.commentsDisabled || post.sharedFrom) continue;
       if (post.createdAt && post.createdAt.getTime() < cutoff) continue;
@@ -342,6 +460,7 @@ async function work() {
     }
   } finally {
     if (!DRY) { try { await saveState(st); } catch (e) { console.warn(`runner state not saved (${errCode(e)})`); } }
+    try { await provider.save(); } catch (e) { console.warn(`provider usage not saved (${errCode(e)})`); }
   }
   console.log(`Done: ${stats.posts} post(s), ${stats.comments} comment(s), ${stats.reactions} reaction(s), ${stats.chats} chat repl${stats.chats === 1 ? 'y' : 'ies'}.`);
 }
