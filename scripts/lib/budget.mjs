@@ -38,12 +38,19 @@ export const isQuotaError = (e) => /->\s*429\b|RESOURCE_EXHAUSTED|quota/i.test(S
 export class Budget {
   constructor({ daily, softRatio, perRun, now = () => new Date() } = {}) {
     this.daily = posInt(daily, DEFAULTS.daily, 45000); // never above what the free quota could ever allow
-    this.soft = Math.floor(this.daily * (softRatio ?? DEFAULTS.softRatio));
+    this.softRatio = softRatio ?? DEFAULTS.softRatio;
+    this.soft = Math.floor(this.daily * this.softRatio);
     this.perRun = posInt(perRun, DEFAULTS.perRun, this.daily);
     this.now = now;
     this.day = pacificDay(now());
     this.startReads = 0; this.startWrites = 0; this.maintDay = '';
     this.runReads = 0; this.runWrites = 0;
+  }
+  // the Admin panel's budget (settings/global.pilotLimits.dailyReads, already validated by the caller) replaces the default
+  applyDaily(n) {
+    this.daily = posInt(n, this.daily, 45000);
+    this.soft = Math.floor(this.daily * this.softRatio);
+    this.perRun = Math.min(this.perRun, this.daily);
   }
   static fromEnv(env = process.env) {
     return new Budget({ daily: env.BOT_DAILY_READS, perRun: env.BOT_RUN_READS });

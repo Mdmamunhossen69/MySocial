@@ -40,11 +40,13 @@ Cloud Storage for Firebase availability on the no-cost plan has changed over tim
 | `users/{uid}/saved` | postId | createdAt |
 | `admins` | uid | role (`super_admin`/`admin`/`moderator`), addedBy, addedAt |
 | `adminLogs` | auto | actorUid, actorName, role, action, target, details, createdAt. Create-only; nobody can edit or delete |
-| `settings` | `global` | maintenance, maintenanceMessage, registrationOpen, botsEnabled, botToBotComments. Public read, admin write |
+| `settings` | `global` | maintenance, maintenanceMessage, registrationOpen, botsEnabled (must be exactly `true` for any bot to act), botToBotComments, pilotLimits{commentsPerDay 0-6, reactionsPerDay 0-10, dailyReads 1000-10000}. Public read, admin write, values validated by the rules |
 | `announcements` | auto | text, level, active, expiresAt, createdAt |
 | `deletionRequests` | uid | status (`pending`/`done`/`refused`), requestedBy, note. Super admin creates; the Action finishes it |
 | `system` | `backups` | last backup status written by the backup Action; super admin read-only |
 | `botInbox` | auto | fromUid, botId, chatId, text, handled. A user's message to a bot, answered by the bot Action |
+| `botBrains` | pilot bot id | independent memory of bot_01 / bot_17 / bot_19 (ids and counters only, never message text). Runner writes (kill switch ON); runner + super admin read; super admin deletes |
+| `botStatus` | `runner` or pilot bot id | NON-SENSITIVE status for the Admin panel: heartbeat (times, run/failure counters, reads) and per-bot counters, health word, error CODE (≤40 chars). Runner writes (kill switch ON); staff read |
 | `botLogs` | auto | botId, botName, kind (post/comment/reaction/chat), targetId, text, createdAt |
 | `posts` | auto | uid, authorName, text, image, videoUrl, hidden, commentsDisabled, visibility (`public`/`friends`/`me`/`group`), audience[uids], groupId, sharedFrom{postId,uid,authorName,text}, reactions{uid:type}, commentCount, shareCount, createdAt |
 | `posts/{id}/comments` | auto | uid, authorName, text, createdAt |
@@ -69,7 +71,7 @@ Cloud Functions need the paid plan, so counters live on the document. Rules only
 * `commentCount` / `shareCount` changing by at most 1.
 
 ### Admin panel code layout
-`js/admin/index.js` (sidebar + role gate, sections loaded on demand) with one module per section: `dashboard`, `reports`, `users`, `posts`, `content`, `bots`, `announcements`, `settings`, `logs`, `staff`, `server`, plus `common.js` (roles, activity log, chart). Bot logic: `js/bots-data.js` (profiles, post ideas), `js/bots-brain.js` (templates, topic detection, replies; pure, shared with the Node scripts), `js/bots.js` (Firestore actions).
+`js/admin/index.js` (sidebar + role gate, sections loaded on demand) with one module per section: `dashboard`, `reports`, `users`, `posts`, `content`, `bots` (+ `pilot.js`: pilot dashboard; pure logic in `js/brain/status.js`), `announcements`, `settings`, `logs`, `staff`, `server`, plus `common.js` (roles, activity log, chart). Bot logic: `js/bots-data.js` (profiles, post ideas), `js/bots-brain.js` (templates, topic detection, replies; pure, shared with the Node scripts), `js/bots.js` (Firestore actions).
 
 ## 4. Required composite indexes
 

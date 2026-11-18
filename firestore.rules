@@ -141,7 +141,8 @@ service cloud.firestore {
     match /adminLogs/{id} {
       // a staff member can only log as themselves, with their real role and the real server time
       allow create: if isStaff()
-        && request.resource.data.keys().hasOnly(['actorUid', 'actorName', 'role', 'action', 'target', 'details', 'createdAt'])
+        && request.resource.data.keys().hasOnly(['actorUid', 'actorName', 'role', 'action', 'target', 'details', 'status', 'createdAt'])
+        && request.resource.data.get('status', 'ok') in ['ok', 'failed']
         && request.resource.data.actorUid == request.auth.uid
         && request.resource.data.role == roleOf()
         && request.resource.data.createdAt == request.time
@@ -155,11 +156,23 @@ service cloud.firestore {
     match /settings/{id} {
       allow read: if true; // maintenance flag / registration flag must be readable before login
       allow write: if isAdmin() && id == 'global'
-        && request.resource.data.keys().hasOnly(['maintenance', 'maintenanceMessage', 'registrationOpen', 'botsEnabled', 'botToBotComments', 'updatedBy', 'updatedAt'])
+        && request.resource.data.keys().hasOnly(['maintenance', 'maintenanceMessage', 'registrationOpen', 'botsEnabled', 'botToBotComments', 'pilotLimits', 'updatedBy', 'updatedAt'])
         && request.resource.data.get('maintenance', false) is bool
         && request.resource.data.get('registrationOpen', true) is bool
         && request.resource.data.get('botsEnabled', true) is bool
-        && request.resource.data.get('botToBotComments', false) is bool;
+        && request.resource.data.get('botToBotComments', false) is bool
+        // limits of the pilot bots (the runner clamps them again; the daily post limit is fixed at 1 and has no setting)
+        && request.resource.data.get('pilotLimits', {}) is map
+        && request.resource.data.get('pilotLimits', {}).keys().hasOnly(['commentsPerDay', 'reactionsPerDay', 'dailyReads'])
+        && request.resource.data.get('pilotLimits', {}).get('commentsPerDay', 0) is int
+        && request.resource.data.get('pilotLimits', {}).get('commentsPerDay', 0) >= 0
+        && request.resource.data.get('pilotLimits', {}).get('commentsPerDay', 0) <= 6
+        && request.resource.data.get('pilotLimits', {}).get('reactionsPerDay', 0) is int
+        && request.resource.data.get('pilotLimits', {}).get('reactionsPerDay', 0) >= 0
+        && request.resource.data.get('pilotLimits', {}).get('reactionsPerDay', 0) <= 10
+        && request.resource.data.get('pilotLimits', {}).get('dailyReads', 1000) is int
+        && request.resource.data.get('pilotLimits', {}).get('dailyReads', 1000) >= 1000
+        && request.resource.data.get('pilotLimits', {}).get('dailyReads', 1000) <= 10000;
     }
     match /announcements/{id} {
       allow read: if signedIn();
@@ -213,6 +226,46 @@ service cloud.firestore {
         && request.resource.data.people is map
         && request.resource.data.people.size() <= 60;
       allow delete: if isSuper();
+    }
+    // NON-SENSITIVE status shown in the Admin panel: counters, a health word and error CODES. Never message text, never user ids.
+    //  botStatus/{pilot bot}  written by the runner after it acted as that bot (so only while the kill switch is ON)
+    //  botStatus/runner       the runner's heartbeat (counters and times only, no content). Written only while the switch is ON like
+    //                         every other runner write: while it is OFF the runner writes NOTHING and the panel says "paused".
+    match /botStatus/{id} {
+      allow read: if isStaff() || (id == 'runner' && isBotRunner());   // the runner reads its own previous heartbeat
+      allow create, update: if (id == 'runner'
+          && runnerOn()
+          && request.resource.data.keys().hasOnly(['v', 'day', 'lastRunAt', 'lastFullRunAt', 'lastChatRunAt', 'lastOkAt', 'lastFailAt', 'lastError', 'consecutiveFailures', 'runsToday', 'failedToday', 'botsOn', 'reads', 'readsCap', 'quarantined', 'updatedAt'])
+          && request.resource.data.v == 1
+          && request.resource.data.get('day', '') is string
+          && request.resource.data.get('lastError', '') is string
+          && request.resource.data.get('lastError', '').size() <= 40
+          && request.resource.data.get('consecutiveFailures', 0) is int
+          && request.resource.data.get('runsToday', 0) is int
+          && request.resource.data.get('failedToday', 0) is int
+          && request.resource.data.get('reads', 0) is int
+          && request.resource.data.get('readsCap', 0) is int
+          && request.resource.data.get('botsOn', false) is bool
+          && request.resource.data.get('quarantined', []) is list
+          && request.resource.data.get('quarantined', []).size() <= 3)
+        || (isPilotBrain(id)
+          && runnerOn()
+          && request.resource.data.keys().hasOnly(['v', 'botId', 'day', 'posts', 'comments', 'reactions', 'chats', 'failures', 'people', 'bytes', 'health', 'lastActivityAt', 'lastActivityKind', 'lastErrorAt', 'lastError', 'updatedAt'])
+          && request.resource.data.v == 1
+          && request.resource.data.botId == id
+          && request.resource.data.get('posts', 0) is int
+          && request.resource.data.get('comments', 0) is int
+          && request.resource.data.get('reactions', 0) is int
+          && request.resource.data.get('chats', 0) is int
+          && request.resource.data.get('failures', 0) is int
+          && request.resource.data.get('people', 0) is int
+          && request.resource.data.get('bytes', 0) is int
+          && request.resource.data.get('health', 'ok') in ['ok', 'quarantined']
+          && request.resource.data.get('lastActivityKind', '') is string
+          && request.resource.data.get('lastActivityKind', '').size() <= 16
+          && request.resource.data.get('lastError', '') is string
+          && request.resource.data.get('lastError', '').size() <= 40);
+      allow delete: if isAdmin();
     }
     // "Please answer my message": a POINTER to a chat message, never a copy of its text. The scheduled job reads the
     // message from the chat itself, answers, then blanks and deletes the row. Only the runner and a super_admin can
@@ -278,6 +331,7 @@ service cloud.firestore {
         // staff-only: seed an AI bot profile
         || (isAdmin()
           && uid.matches('bot_[0-9][0-9]')
+          && (isSuper() || !isPilotBrain(uid))   // a pilot id is bound to a brain, a status and a personality: only a super admin may (re)create that profile
           && request.resource.data.isBot == true
           && request.resource.data.banned == false
           && nameOk(request.resource.data));
@@ -301,7 +355,8 @@ service cloud.firestore {
           && resource.data.get('isBot', false) == true
           && request.resource.data.isBot == true
           && nameOk(request.resource.data));
-      allow delete: if isAdmin() && resource.data.get('isBot', false) == true;
+      // a pilot bot owns a memory and a status document: only a super_admin may delete it (an admin may delete the other bots)
+      allow delete: if isAdmin() && resource.data.get('isBot', false) == true && (isSuper() || !isPilotBrain(uid));
 
       match /saved/{postId} {
         allow read, write: if isOwner(uid);
@@ -325,7 +380,7 @@ service cloud.firestore {
           && (request.resource.data.groupId == null
               || request.auth.uid in groupDoc(request.resource.data.groupId).members))
         // staff or the bot-runner posting as an AI bot: public, text/photo only, never a video
-        || ((runnerOn() || isAdmin())
+        || ((runnerOn() || (isAdmin() && botsOn()))   // the kill switch stops staff acting AS a bot too
           && isBotUser(request.resource.data.uid)
           && validPost(request.resource.data)
           && request.resource.data.visibility == 'public'
@@ -369,7 +424,7 @@ service cloud.firestore {
             && textOk(request.resource.data.text, 2000)
             && userMayComment(postId))
           // staff or the bot-runner commenting as an AI bot (public posts with comments on)
-          || ((runnerOn() || isAdmin())
+          || ((runnerOn() || (isAdmin() && botsOn()))   // the kill switch stops staff acting AS a bot too
             && isBotUser(request.resource.data.uid)
             && request.resource.data.get('ai', false) == true // bot content must always be flagged as AI
             && textOk(request.resource.data.text, 2000)

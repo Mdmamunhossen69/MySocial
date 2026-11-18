@@ -13,7 +13,7 @@ export function startMock({ port = 0, seed = {}, authUsers = ['runner1'], runner
   let n = 0;
   // faults (test only): { authDelete: n } -> the next n Auth deletes answer 500; { commitAfter: k } -> after k good commits, ONE commit answers 500
   // createFail: n -> the next n creates inside a /messages collection answer 500; quota: true -> every query answers 429
-  const fault = { authDelete: faults.authDelete || 0, commitAfter: faults.commitAfter ?? null, createFail: faults.createFail || 0, quota: !!faults.quota };
+  const fault = { authDelete: faults.authDelete || 0, commitAfter: faults.commitAfter ?? null, createFail: faults.createFail || 0, reactionFail: faults.reactionFail || 0, quota: !!faults.quota };
   const gate = rules ? makeRulesGate(docs) : null;
   const put = (path, obj) => docs.set(path, { fields: toFields(obj) });
   Object.entries(seed).forEach(([p, o]) => put(p, o));
@@ -125,6 +125,7 @@ export function startMock({ port = 0, seed = {}, authUsers = ['runner1'], runner
         }
         if (req.method === 'PATCH') {
           const masks = params.getAll('updateMask.fieldPaths');
+          if (fault.reactionFail > 0 && masks.some((m) => m.startsWith('reactions.'))) { fault.reactionFail--; return send(res, 500, { error: 'injected reaction failure' }); }
           if (!masks.length) {
             if (!ok(req, docs.has(rest) ? 'update' : 'create', rest, body.fields)) return forbid(res);
             docs.set(rest, { fields: body.fields }); return send(res, 200, out(rest, docs.get(rest)));

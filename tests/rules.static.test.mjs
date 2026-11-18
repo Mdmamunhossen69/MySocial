@@ -77,7 +77,7 @@ test('users: owners cannot grant themselves bans, badges, bot flag or suspension
   assert.match(u, /request\.resource\.data\.get\('isBot', false\) == false/);
   assert.match(u, /isAdmin\(\)\s*&& \(isSuper\(\) \|\| !isStaffUid\(uid\)\)/, 'an admin must not edit/ban another staff member');
   assert.match(u, /isMod\(\)\s*&& !isStaffUid\(uid\)/, 'a moderator must not suspend staff');
-  assert.match(u, /allow delete: if isAdmin\(\) && resource\.data\.get\('isBot', false\) == true;/, 'only bot profiles can be deleted from the client');
+  assert.match(u, /allow delete: if isAdmin\(\) && resource\.data\.get\('isBot', false\) == true && \(isSuper\(\) \|\| !isPilotBrain\(uid\)\);/, 'only bot profiles can be deleted from the client, pilot bots only by a super admin');
 });
 
 test('moderators get only moderation powers: no settings, staff, logs, bot logs or announcements writes', () => {
@@ -93,7 +93,7 @@ test('moderators get only moderation powers: no settings, staff, logs, bot logs 
 
 test('settings/global only accepts the known fields with real booleans', () => {
   const s = block('settings');
-  assert.match(s, /keys\(\)\.hasOnly\(\['maintenance', 'maintenanceMessage', 'registrationOpen', 'botsEnabled', 'botToBotComments', 'updatedBy', 'updatedAt'\]\)/);
+  assert.match(s, /keys\(\)\.hasOnly\(\['maintenance', 'maintenanceMessage', 'registrationOpen', 'botsEnabled', 'botToBotComments', 'pilotLimits', 'updatedBy', 'updatedAt'\]\)/);
   assert.match(s, /'botsEnabled', true\) is bool/);
 });
 

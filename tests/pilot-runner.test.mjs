@@ -70,14 +70,16 @@ test('2 forget me in chat: the person is gone from that bot only; another person
   } finally { await m.close(); }
 });
 
-test('1 fail closed end to end: a memory document of ANOTHER bot is never used or overwritten; the row stays pending and counts an attempt', async () => {
+test('1 fail closed end to end: a memory document of ANOTHER bot is never used or overwritten; the row stays pending, NO attempt is counted (the fault is not the message\'s), the bot is reported as quarantined', async () => {
   const foreign = brainDoc('bot_17'); touchPerson(foreign, 'usr_tina_3', { lang: 'en', now: Date.now() });
   const m = await startMock({ seed: seed({ ...chatSeed('bot_01', 'usr_sam_02', 'hello'), 'botBrains/bot_01': foreign }), rules: true });
   try {
     const before = JSON.stringify(m.get('botBrains/bot_01'));
     const r = await run(m); assert.equal(r.status, 0, r.stderr + r.stdout);
     assert.deepEqual(replies(m, 'bot_01_usr_sam_02'), [], 'no reply'); assert.equal(JSON.stringify(m.get('botBrains/bot_01')), before, 'the stored memory is untouched');
-    const row = m.get('botInbox/i1'); assert.equal(row.handled, false); assert.equal(row.attempts, 1);
+    const row = m.get('botInbox/i1'); assert.equal(row.handled, false); assert.equal(row.attempts, undefined, 'no attempt burned: after an admin resets the memory the message is still answered');
+    const st = m.get('botStatus/bot_01'); assert.equal(st.health, 'quarantined'); assert.equal(st.lastError, 'memory-owner');
+    assert.deepEqual(m.get('botStatus/runner').quarantined, ['bot_01']);
   } finally { await m.close(); }
 });
 

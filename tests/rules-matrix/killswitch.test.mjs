@@ -59,6 +59,23 @@ for (const [label, over] of Object.entries(OFF_STATES)) {
   });
 }
 
+// Staff (admin / super admin) can still write bot content through the rules, e.g. with a hand-made client. The switch stops that too.
+const STAFF_BOT_CAPS = CAPS.filter((c) => ['Publish a post as an AI bot', 'Bot comment on a post of a user who ALLOWED it (u2)'].includes(c.name));
+test('staff acting AS a bot: allowed while ON, denied for every OFF state (admin and super admin)', () => {
+  assert.equal(STAFF_BOT_CAPS.length, 2);
+  for (const who of ['admin', 'super']) {
+    for (const c of STAFF_BOT_CAPS) assert.equal(runCase(c, who, ACTORS[who], variant({})).allowed, true, `${who}: ${c.name} while ON`);
+    for (const [label, over] of Object.entries(OFF_STATES)) for (const c of STAFF_BOT_CAPS) assert.equal(runCase(c, who, ACTORS[who], variant(over)).allowed, false, `${who}: ${c.name} while OFF (${label})`);
+  }
+});
+test('staff keep their normal powers while OFF (moderation, settings): only acting as a bot is stopped', () => {
+  const db = variant({ 'settings/global': { botsEnabled: false } });
+  const turnOn = CAPS.find((c) => c.name === 'Turn on maintenance mode');
+  assert.equal(runCase(turnOn, 'admin', ACTORS.admin, db).allowed, true);
+  const editBot = CAPS.find((c) => c.name === 'Edit an AI bot profile');
+  assert.equal(runCase(editBot, 'admin', ACTORS.admin, db).allowed, true, 'the panel must still be able to switch bots on/off');
+});
+
 test('RUNNER=STAFF: a runner uid that is also in /admins behaves exactly like that admin, never like a runner', () => {
   const asAdmin = variant({ 'admins/run': { role: 'admin' } });
   const GROUPS = new Set(['AI bots', 'Posts', 'Chats', 'Notifications']);
@@ -79,6 +96,10 @@ test('RUNNER=STAFF: a super admin cannot turn the runner account into staff', ()
 
 // ---------------------------------------------------------------- mutations: these bugs must be noticed here
 const MUTATIONS = [
+  ['staff may publish as a bot while the kill switch is off', "((runnerOn() || (isAdmin() && botsOn()))   // the kill switch stops staff acting AS a bot too\n          && isBotUser(request.resource.data.uid)\n          && validPost", "((runnerOn() || isAdmin())\n          && isBotUser(request.resource.data.uid)\n          && validPost"],
+  ['staff may comment as a bot while the kill switch is off', "((runnerOn() || (isAdmin() && botsOn()))   // the kill switch stops staff acting AS a bot too\n            && isBotUser(request.resource.data.uid)\n            && request.resource.data.get('ai'", "((runnerOn() || isAdmin())\n            && isBotUser(request.resource.data.uid)\n            && request.resource.data.get('ai'"],
+  ['the heartbeat may be written while the kill switch is off', "(id == 'runner'\n          && runnerOn()", "(id == 'runner'\n          && isBotRunner()"],
+  ['bot status may be written while the kill switch is off', "|| (isPilotBrain(id)\n          && runnerOn()\n          && request.resource.data.keys().hasOnly(['v', 'botId'", "|| (isPilotBrain(id)\n          && isBotRunner()\n          && request.resource.data.keys().hasOnly(['v', 'botId'"],
   ['kill switch ignored', "return isBotRunner() && botsOn() && !isStaffUid(request.auth.uid);", "return isBotRunner() && !isStaffUid(request.auth.uid);"],
   ['missing botsEnabled counts as ON', ".data.get('botsEnabled', false) == true;", ".data.get('botsEnabled', true) == true;"],
   ['any truthy botsEnabled counts as ON', ".data.get('botsEnabled', false) == true;", ".data.get('botsEnabled', false) != false;"],
@@ -89,6 +110,7 @@ const failuresOf = (text) => {
   let n = 0;
   for (const over of [{}, ...Object.values(OFF_STATES)]) for (const [, allowed] of verdicts(variant(over), runnerWrites, ast)) if (allowed !== (over === undefined || Object.keys(over).length === 0)) n++;
   for (const [c] of verdicts(variant({ 'admins/run': { role: 'admin' } }), runnerWrites.filter((x) => !x.allow.includes('admin')), ast).filter(([, a]) => a)) { void c; n++; }
+  for (const who of ['admin', 'super']) for (const over of Object.values(OFF_STATES)) for (const c of STAFF_BOT_CAPS) if (runCase(c, who, ACTORS[who], variant(over), ast).allowed) n++;
   return n;
 };
 test('control: the unmodified rules produce no failures in the mutation harness', () => assert.equal(failuresOf(RULES_TEXT), 0));

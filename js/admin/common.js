@@ -9,12 +9,13 @@ export const ROLE_LABEL = { super_admin: 'Super Admin', admin: 'Admin', moderato
 export const hasRole = (min) => (RANK[state.adminRole] || 0) >= RANK[min];
 
 // Every staff action is written to adminLogs (rules: create-only, nobody can edit or delete a log).
-export async function logAction(action, target = '', details = '') {
+// status: 'ok' | 'failed'. Details are short facts (a bot id, a number), never message text, passwords or keys.
+export async function logAction(action, target = '', details = '', status = 'ok') {
   try {
     await addDoc(collection(db, 'adminLogs'), {
       actorUid: state.user.uid, actorName: state.profile?.name || '', role: state.adminRole || '',
       action: String(action).slice(0, 120), target: String(target || '').slice(0, 200), details: String(details || '').slice(0, 500),
-      createdAt: serverTimestamp()
+      status: status === 'failed' ? 'failed' : 'ok', createdAt: serverTimestamp()
     });
   } catch (e) { console.warn('admin log failed', e); }
 }
@@ -28,7 +29,11 @@ export async function act(btn, fn, { ok = 'Done', log } = {}) {
     if (log) await logAction(...log);
     if (ok) toast(ok, 'success');
     return true;
-  } catch (e) { toast(errMsg(e), 'error', 7000); if (btn) btn.disabled = false; return false; }
+  } catch (e) {
+    // a refused or failed action is logged too (who tried what), with the error code only
+    if (log) await logAction(log[0], log[1], `${String(log[2] || '').slice(0, 300)} [failed: ${String(e?.code || e?.name || 'error').slice(0, 60)}]`, 'failed');
+    toast(errMsg(e), 'error', 7000); if (btn) btn.disabled = false; return false;
+  }
 }
 
 export const loading = () => '<div class="loading">Loading…</div>';

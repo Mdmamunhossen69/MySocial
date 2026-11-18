@@ -56,6 +56,10 @@ export const signOut = async () => { LOG.push(['signOut']); }; export const send
 export class GoogleAuthProvider {} export const signInWithPopup = async () => ({});
 """
 
+import time
+REAL = int(time.time() * 1000)
+DAY = time.strftime('%Y-%m-%d', time.gmtime(time.time() + 6 * 3600))   # Asia/Dhaka day (UTC+6)
+
 def seed(role, extra=None):
     now = 1_700_000_000_000 + 10**9
     t = lambda ms: {'__ts': ms}
@@ -64,6 +68,12 @@ def seed(role, extra=None):
         'users/u2': dict(name='Rafi Ahmed', nameLower='rafi ahmed', bio='', photo='', cover='', banned=False, verified=True, createdAt=t(now - 86400000), settings={}),
         'users/u3': dict(name='Mina Khan', nameLower='mina khan', bio='', photo='', cover='', banned=False, createdAt=t(now - 3600000), settings={}),
         'users/bot_01': dict(name='TechTip Nova', nameLower='techtip nova', username='techtip_nova', bio='I am an AI bot.', photo='', cover='', isBot=True, banned=False, personality='tech', lang='both', interests=['tech'], dailyLimit=6, active=True, chatEnabled=True, settings={}),
+        'users/bot_17': dict(name='Sky Watcher', nameLower='sky watcher', username='sky_watcher', bio='I am an AI bot.', photo='', cover='', isBot=True, banned=False, active=True, settings={}),
+        'users/bot_19': dict(name='Trivia Titan', nameLower='trivia titan', username='trivia_titan', bio='I am an AI bot.', photo='', cover='', isBot=True, banned=False, active=True, settings={}),
+        'users/bot_02': dict(name='Other Bot', nameLower='other bot', username='other_bot', bio='I am an AI bot.', photo='', cover='', isBot=True, banned=False, active=True, settings={}),
+        'botStatus/runner': dict(v=1, day=DAY, runsToday=7, failedToday=1, consecutiveFailures=0, botsOn=True, reads=1234, readsCap=6000, quarantined=[], lastRunAt=t(REAL - 5 * 60000), lastFullRunAt=t(REAL - 20 * 60000), lastChatRunAt=t(REAL - 5 * 60000), lastOkAt=t(REAL - 5 * 60000), lastFailAt=t(REAL - 3 * 3600000), lastError='http-503'),
+        'botStatus/bot_01': dict(v=1, botId='bot_01', day=DAY, posts=1, comments=2, reactions=3, chats=4, failures=0, people=5, bytes=1500, health='ok', lastActivityAt=t(REAL - 600000), lastActivityKind='post'),
+        'botStatus/bot_17': dict(v=1, botId='bot_17', day=DAY, posts=0, comments=0, reactions=0, chats=0, failures=1, people=0, bytes=300, health='quarantined', lastError='post-memory-owner', lastErrorAt=t(REAL - 900000)),
         'posts/p1': dict(uid='u2', authorName='Rafi Ahmed', text='Visible post by Rafi', image='', videoUrl='', visibility='public', audience=[], groupId=None, reactions={'me': 'love', 'u2': 'like', 'bot_01': 'wow'}, commentCount=2, shareCount=0, createdAt=t(now - 5000)),
         'posts/p2': dict(uid='u2', authorName='Rafi Ahmed', text='HIDDEN post text', image='', videoUrl='', visibility='public', audience=[], groupId=None, reactions={}, commentCount=0, shareCount=0, hidden=True, createdAt=t(now - 6000)),
         'posts/p3': dict(uid='u2', authorName='Rafi Ahmed', text='Comments are off here', image='', videoUrl='', visibility='public', audience=[], groupId=None, reactions={}, commentCount=0, shareCount=0, commentsDisabled=True, createdAt=t(now - 7000)),
@@ -164,19 +174,55 @@ async def main():
         await go(pg, '#/admin/announcements'); await pg.fill('#an-text', 'Maintenance tonight'); await pg.click('#an-add'); await pg.wait_for_timeout(300)
         log = await pg.evaluate('window.__log')
         check('announcement is published as active', any(l[0] == 'addDoc' and l[1] == 'announcements' and l[2]['active'] is True for l in log))
-        # bots admin
-        await go(pg, '#/admin/bots', 800)
+        # bots admin (B3): only Create / On-Off / Delete, plus the pilot dashboard
+        await go(pg, '#/admin/bots', 900)
         txt = await pg.inner_text('#main')
-        check('bot list shows personality, limit and the AI Bot badge', 'Tech Lover' in txt and 'limit 6/day' in txt and 'AI Bot' in txt)
-        await pg.click('.bot-card [data-do="edit"]'); await pg.wait_for_timeout(300)
-        await pg.fill('#b-lim', '3'); await pg.select_option('#b-lang', 'bn'); await pg.uncheck('[data-k="autoComment"]'); await pg.click('[data-do2="save"]'); await pg.wait_for_timeout(400)
+        check('pilot dashboard shows the three pilot bots with the AI Bot badge', all(x in txt for x in ['TechTip Nova', 'Sky Watcher', 'Trivia Titan']) and 'AI Bot' in txt, txt[:200])
+        check('runner health is judged from the heartbeat: healthy, runs, failures, reads', 'Healthy' in txt and 'Runs today: 7' in txt and 'failed today: 1' in txt and '1,234 of 6,000' in txt, txt[:600])
+        check('bot_01 card shows today counters and memory numbers only', 'Posts today: 1 of 1' in txt and 'comments: 2 of 6' in txt and '5 of 60 people' in txt and '1,500 of 40,000 bytes' in txt)
+        check('a quarantined memory is shown as a problem with its error code', 'Memory: Quarantined' in txt and 'post-memory-owner' in txt)
+        check('a pilot bot with no report yet says so (never "ok")', 'No report yet' in txt)
+        check('no edit, manual post or comment tools are left', 'Post as a bot' not in txt and 'Comment as a bot' not in txt and await pg.locator('[data-do="edit"]').count() == 0)
+        check('moderator-only/private data is not shown: no chat text', 'battery' not in txt.lower())
+        await pg.click('.pilot-card[data-id="bot_19"] [data-pdo="toggle"]'); await pg.wait_for_timeout(400)
+        await pg.click('.modal [data-ok], .modal .btn-danger, .modal .btn-primary'); await pg.wait_for_timeout(500)
         log = await pg.evaluate('window.__log')
-        up = [l[2] for l in log if l[0] == 'updateDoc' and l[1] == 'users/bot_01']
-        check('editing a bot saves limit / language / toggles', up and up[-1]['dailyLimit'] == 3 and up[-1]['lang'] == 'bn' and up[-1]['autoComment'] is False and up[-1]['isBot'] if False else bool(up) and up[-1]['dailyLimit'] == 3 and up[-1]['lang'] == 'bn' and up[-1]['autoComment'] is False, str(up))
-        check('bot bio always says it is an AI bot', bool(up) and 'AI' in up[-1]['bio'])
-        await pg.click('[data-do="global"]'); await pg.wait_for_timeout(300)
+        check('turning a pilot bot OFF writes active=false and an admin log with status ok', any(l[0] == 'updateDoc' and l[1] == 'users/bot_19' and l[2] == {'active': False} for l in log) and any(l[0] == 'addDoc' and l[1] == 'adminLogs' and l[2]['action'] == 'pilot bot switched' and l[2]['target'] == 'bot_19' and l[2]['status'] == 'ok' for l in log), str(log[-4:]))
+        await pg.fill('#pl-commentsPerDay', '99'); await pg.click('[data-pdo="limits"]'); await pg.wait_for_timeout(300)
         log = await pg.evaluate('window.__log')
-        check('global bot switch writes botsEnabled=false', any(l[0] == 'setDoc' and l[1] == 'settings/global' and l[2].get('botsEnabled') is False for l in log))
+        check('an invalid limit is refused in the form and nothing is written', not any(l[0] == 'setDoc' and l[1] == 'settings/global' and 'pilotLimits' in l[2] for l in log))
+        await pg.fill('#pl-commentsPerDay', '2'); await pg.fill('#pl-reactionsPerDay', '4'); await pg.fill('#pl-dailyReads', '5000'); await pg.click('[data-pdo="limits"]'); await pg.wait_for_timeout(400)
+        log = await pg.evaluate('window.__log')
+        check('valid limits are saved to settings/global.pilotLimits and logged', any(l[0] == 'setDoc' and l[1] == 'settings/global' and l[2].get('pilotLimits') == {'commentsPerDay': 2, 'reactionsPerDay': 4, 'dailyReads': 5000} for l in log) and any(l[0] == 'addDoc' and l[2].get('action') == 'pilot limits changed' for l in log))
+        await pg.click('.pilot-card[data-id="bot_01"] [data-pdo="reset"]'); await pg.wait_for_timeout(300)
+        check('reset memory asks first and warns that the bot may repeat topics', 'repeat a topic' in await pg.inner_text('.modal'))
+        await pg.click('.modal [data-ok], .modal .btn-danger, .modal .btn-primary'); await pg.wait_for_timeout(500)
+        log = await pg.evaluate('window.__log')
+        check('confirmed reset deletes the memory and the status of THAT bot only', any(l[0] == 'deleteDoc' and l[1] == 'botBrains/bot_01' for l in log) and any(l[0] == 'deleteDoc' and l[1] == 'botStatus/bot_01' for l in log) and not any(l[0] == 'deleteDoc' and l[1] in ('botBrains/bot_17', 'botBrains/bot_19') for l in log))
+        await pg.click('[data-do="new"]'); await pg.wait_for_timeout(300)
+        await pg.fill('#b-name', 'Fresh Bot'); await pg.click('[data-do2="create"]'); await pg.wait_for_timeout(500)
+        log = await pg.evaluate('window.__log')
+        created = [l[2] for l in log if l[0] == 'setDoc' and l[1].startswith('users/bot_') and l[2].get('name') == 'Fresh Bot']
+        check('creating a bot makes an AI-labelled bot profile (bio says AI)', bool(created) and created[-1]['isBot'] is True and 'AI' in created[-1]['bio'], str(created))
+        new_id = [l[1] for l in log if l[0] == 'setDoc' and l[1].startswith('users/bot_') and l[2].get('name') == 'Fresh Bot']
+        check('a new bot never gets a pilot id (bot_01, bot_17, bot_19 are reserved)', bool(new_id) and new_id[-1] not in ('users/bot_01', 'users/bot_17', 'users/bot_19'), str(new_id))
+        await pg.click('.bot-row[data-id="bot_02"] [data-do="toggle"]'); await pg.wait_for_timeout(500)
+        log = await pg.evaluate('window.__log')
+        check('other bots can be switched off', any(l[0] == 'updateDoc' and l[1] == 'users/bot_02' and l[2] == {'active': False} for l in log))
+        await pg.click('.bot-row[data-id="bot_02"] [data-do="delete"]'); await pg.wait_for_timeout(300)
+        await pg.click('.modal [data-ok], .modal .btn-danger, .modal .btn-primary'); await pg.wait_for_timeout(500)
+        log = await pg.evaluate('window.__log')
+        check('other bots can be deleted after a confirmation', any(l[0] == 'deleteDoc' and l[1] == 'users/bot_02' for l in log))
+        await pg.click('[data-do="stop"]'); await pg.wait_for_timeout(300)
+        await pg.click('.modal [data-ok], .modal .btn-danger, .modal .btn-primary'); await pg.wait_for_timeout(500)
+        log = await pg.evaluate('window.__log')
+        check('emergency stop writes botsEnabled=false and an EMERGENCY STOP log', any(l[0] == 'setDoc' and l[1] == 'settings/global' and l[2].get('botsEnabled') is False for l in log) and any(l[0] == 'addDoc' and l[2].get('action') == 'EMERGENCY STOP' for l in log))
+        txt = await pg.inner_text('#main')
+        verdict = (await pg.inner_text('[data-runner] .tag')).strip()   # the verdict tag of the runner card (its footnote explains the word "Healthy", so look at the tag only)
+        check('after the stop the panel says the bots are OFF and the runner is paused (not "healthy")', 'Global switch: OFF' in txt and verdict == 'Bots are OFF', f'verdict tag = {verdict!r}')
+        await go(pg, '#/admin/logs', 700)
+        check('activity log shows the result of each action', 'OK' in await pg.inner_text('#main'))
+        await go(pg, '#/admin/bots', 700)
         check('no JS errors in the admin run', not errors, '; '.join(errors[:3]))
         await b.close()
 

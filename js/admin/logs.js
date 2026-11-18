@@ -12,8 +12,8 @@ export async function render(body) {
   let rows = [], cursor = null, f = '';
   const paint = () => {
     const shown = rows.filter((r) => !f || `${r.action} ${r.target} ${r.details} ${r.actorName}`.toLowerCase().includes(f));
-    list.innerHTML = shown.length ? `<table class="table"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Target</th><th>Details</th></tr></thead><tbody>${shown.map((r) =>
-      `<tr><td>${when(r.createdAt)}</td><td>${esc(r.actorName || r.actorUid)}<div class="muted small">${esc(ROLE_LABEL[r.role] || r.role || '')}</div></td><td>${esc(r.action)}</td><td class="small">${esc(r.target || '')}</td><td class="small">${esc(r.details || '')}</td></tr>`).join('')}</tbody></table>` : emptyState('No log entries');
+    list.innerHTML = shown.length ? `<table class="table"><thead><tr><th>When</th><th>Who</th><th>Action</th><th>Result</th><th>Target</th><th>Details</th></tr></thead><tbody>${shown.map((r) =>
+      `<tr><td>${when(r.createdAt)}</td><td>${esc(r.actorName || r.actorUid)}<div class="muted small">${esc(ROLE_LABEL[r.role] || r.role || '')}</div></td><td>${esc(r.action)}</td><td>${r.status === 'failed' ? '<span class="tag danger">Failed</span>' : '<span class="tag">OK</span>'}</td><td class="small">${esc(r.target || '')}</td><td class="small">${esc(r.details || '')}</td></tr>`).join('')}</tbody></table>` : emptyState('No log entries');
   };
   async function load(reset) {
     if (reset) { rows = []; cursor = null; }

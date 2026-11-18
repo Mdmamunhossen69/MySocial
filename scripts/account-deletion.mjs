@@ -12,7 +12,7 @@
 //   5. mark the request done + write an admin log entry
 //
 // Deleted: Auth user, users/{uid} (+saved), their posts (+comments), reels, stories, friend requests,
-// friendships, follows, notifications (to/from), bot-chat inbox, the person's entry in each pilot bot's memory (botBrains), private chats (+messages), groups they alone belong to.
+// friendships, follows, notifications (to/from), bot-chat inbox, bot activity logs that name their chat, the person's entry in each pilot bot's memory (botBrains), private chats (+messages), groups they alone belong to.
 // Removed from: group chats and shared groups (membership only).
 // NOT removed (honest limits): comments they wrote on OTHER people's posts, their reaction on others' posts,
 // copies of their name inside other people's documents (shared posts, chat previews), reports about them,
@@ -33,6 +33,7 @@ const FS_URL = process.env.FS_URL || 'https://firestore.googleapis.com';
 const IDT_URL = process.env.IDT_URL || 'https://identitytoolkit.googleapis.com';
 const fs = createClient({ projectId: sa.project_id, fsUrl: FS_URL, getToken });
 const PAGE = 500;
+const pairId = (a, b) => (a < b ? `${a}_${b}` : `${b}_${a}`);
 const q = (collectionId, where) => fs.query({ from: [{ collectionId }], where, limit: PAGE });
 
 async function deleteAuthUser(uid) {
@@ -93,6 +94,11 @@ async function purge(uid) {
     if (!d || !d.people || typeof d.people !== 'object' || !(uid in d.people)) continue;
     if (!DRY) { const { id, path, ...doc } = d; void id; void path; delete doc.people[uid]; await fs.set(`botBrains/${botId}`, doc); }
     add('botMemories', 1);
+  }
+  // bot activity logs keep the id of the chat a bot answered in, and that id contains the person's uid (a pseudonymous trace)
+  for (let n = 1; n <= 30; n++) {
+    const chatId = pairId(uid, `bot_${String(n).padStart(2, '0')}`);
+    await drain('botLogs', 'botLogs', eq('targetId', chatId));
   }
   add('saved', await dropCollection(`users/${uid}/saved`));
 

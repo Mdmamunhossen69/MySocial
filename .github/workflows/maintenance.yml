@@ -10,8 +10,10 @@ on:
 permissions:
   contents: read
 
+# SAME group as the bot jobs on purpose: the deletion job rewrites the pilot bots' memory (botBrains) and the bot job rewrites
+# it too, so they must never run at the same time (otherwise a deleted person could be written back into a memory).
 concurrency:
-  group: account-deletion
+  group: bot-runner
   cancel-in-progress: false
 
 jobs:

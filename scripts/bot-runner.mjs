@@ -41,6 +41,7 @@ import { Budget, BudgetStop, meter, isQuotaError } from './lib/budget.mjs';
 import { PilotBrains, PilotProvider, answerPilot, isPilot, BrainOwnerError } from './lib/pilot.mjs';
 import { PILOT_BOT_IDS } from '../js/brain/vocab.js';
 import { shouldPostNow, composePost, recordPost, postId, decideEngagement, recordEngagement, recordFailure as brainFailure } from '../js/brain/social.js';
+import { botStatusPatch, nextHeartbeat, effectiveLimits } from '../js/brain/status.js';
 
 const EMAIL = process.env.BOT_RUNNER_EMAIL;
 const PASSWORD = process.env.BOT_RUNNER_PASSWORD;
@@ -49,6 +50,10 @@ const FS_URL = process.env.FS_URL || 'https://firestore.googleapis.com';
 const DRY = process.env.DRY_RUN === '1';
 const clock = () => (process.env.BOT_NOW && Number.isFinite(Date.parse(process.env.BOT_NOW)) ? Date.parse(process.env.BOT_NOW) : Date.now());   // BOT_NOW: tests only
 const PILOT_ONLY = process.env.BOT_PILOT_ONLY !== '0';   // default ON: only bot_01 / bot_17 / bot_19 act
+const FULL = !(process.env.BOT_POSTS === '0' && process.env.BOT_COMMENTS === '0');   // the hourly job (posts + engagement) or the chat-only job
+let siteGlobal = {};          // settings/global as read at the start of the run
+let LIMITS_NOW = {};          // settings/global.pilotLimits, validated (the Admin panel's comment / reaction / read limits)
+const botErrors = new Map();  // pilot bot id -> a short error CODE of this run (for botStatus only, never message text)
 
 if (!EMAIL || !PASSWORD) {
   console.log('Bot runner is not configured (BOT_RUNNER_EMAIL / BOT_RUNNER_PASSWORD secrets are missing). Nothing to do.');
@@ -63,10 +68,13 @@ const rand = (n) => Math.floor(Math.random() * n);
 const shuffle = (a) => { const r = [...a]; for (let i = r.length - 1; i > 0; i--) { const j = rand(i + 1); [r[i], r[j]] = [r[j], r[i]]; } return r; };
 const num = (v, d, max = 10) => { const n = parseInt(v, 10); return Number.isFinite(n) && n >= 0 ? Math.min(n, max) : d; };
 const today = () => new Date().toISOString().slice(0, 10);
+const socialOpts = () => ({ ...(LIMITS_NOW.commentsPerDay !== undefined ? { commentsPerDay: LIMITS_NOW.commentsPerDay } : {}), ...(LIMITS_NOW.reactionsPerDay !== undefined ? { reactionsPerDay: LIMITS_NOW.reactionsPerDay } : {}) });
+const noteError = (botId, what, e) => botErrors.set(botId, `${what}-${e instanceof BrainOwnerError ? 'memory-owner' : errCode(e)}`.slice(0, 40));
 
 let token = '';
 const budget = Budget.fromEnv();
-const fs = meter(createClient({ projectId: firebaseConfig.projectId, fsUrl: FS_URL, getToken: async () => token }), budget);
+const rawFs = createClient({ projectId: firebaseConfig.projectId, fsUrl: FS_URL, getToken: async () => token });
+const fs = meter(rawFs, budget);
 let maintenanceDone = false;
 const brains = new PilotBrains(fs, { dry: DRY });
 const provider = new PilotProvider(fs, { dry: DRY });
@@ -306,6 +314,7 @@ async function pilotPosts(bots, st, stats) {
     } catch (e) {
       if (e instanceof BudgetStop || isQuotaError(e)) throw e;
       console.warn(`${bot.name}: post failed (${e instanceof BrainOwnerError ? 'brain-owner-mismatch' : errCode(e)}).`);
+      noteError(bot.id, 'post', e);
       if (!(e instanceof BrainOwnerError)) { try { const b = brains.copy(await brains.load(bot.id)); brainFailure(b, Date.now(), bot.id); await brains.save(bot.id, b); } catch { /* best effort */ } }
     }
   }
@@ -325,7 +334,7 @@ async function pilotEngagement(bots, recent, optedIn, nEngage, st, stats) {
       if (bot.active === false || st.commented.includes(`${post.id}:${bot.id}`)) continue;
       let brain; try { brain = await brains.load(bot.id); } catch { continue; }
       const draft = brains.copy(brain);
-      const d = decideEngagement({ bot, brain: draft, post: { id: post.id, uid: post.uid, text: post.text, createdAt: post.createdAt ? post.createdAt.getTime() : 0 } });
+      const d = decideEngagement({ bot, brain: draft, post: { id: post.id, uid: post.uid, text: post.text, createdAt: post.createdAt ? post.createdAt.getTime() : 0 }, opts: socialOpts() });
       const comment = bot.autoComment === false ? null : d.comment;
       const reaction = bot.autoReaction === false ? null : d.reaction;
       if (!comment && !reaction) continue;
@@ -334,18 +343,35 @@ async function pilotEngagement(bots, recent, optedIn, nEngage, st, stats) {
     }
     if (!chosen) continue;
     const { bot, draft, comment, reaction } = chosen;                      // at most ONE bot per post
+    if (DRY) { console.log(`[dry] ${bot.name} on ${post.id}: ${comment ? 'comment' : ''}${reaction ? ' reaction' : ''}`); continue; }
+    // A comment cannot be taken back, so the moment it exists it is REMEMBERED (memory + runner state), before anything else
+    // can fail. Otherwise a failed reaction / counter / notification would make the next run comment on the same post again.
+    let done = false;
     try {
-      if (DRY) { console.log(`[dry] ${bot.name} on ${post.id}: ${comment ? 'comment' : ''}${reaction ? ' reaction' : ''}`); continue; }
-      if (comment) { await createComment(bot, post.id, comment.text); stats.comments++; await log(bot, 'comment', post.id, comment.text); await tell(bot, post.uid, 'comment', post.id); }
-      if (reaction) { await react(bot, post.id, reaction); stats.reactions++; await log(bot, 'reaction', post.id, reaction); await tell(bot, post.uid, 'reaction', post.id, reaction); }
-      st.commented.push(`${post.id}:${bot.id}`); st.engaged.push(post.id); engaged++;
-      recordEngagement(draft, post.id, { comment, reaction }, Date.now(), bot.id);
-      try { await brains.save(bot.id, draft); } catch (e) { console.warn(`${bot.name}: memory not saved (${errCode(e)})`); }
-      console.log(`${bot.name} engaged with post ${post.id} (${comment ? 'comment' : 'reaction'})`);
+      if (comment) {
+        await fs.create(`posts/${post.id}/comments`, { uid: bot.id, authorName: bot.name, text: comment.text, ai: true, createdAt: new Date() });
+        done = true; stats.comments++;
+        st.commented.push(`${post.id}:${bot.id}`); st.engaged.push(post.id);
+        recordEngagement(draft, post.id, { comment, reaction: null }, Date.now(), bot.id);
+        try { await brains.save(bot.id, draft); } catch (e) { console.warn(`${bot.name}: memory not saved (${errCode(e)})`); }
+        try { await fs.increment(`posts/${post.id}`, 'commentCount', 1); } catch (e) { console.warn(`${bot.name}: comment counter not updated (${errCode(e)})`); }
+        await log(bot, 'comment', post.id, comment.text); await tell(bot, post.uid, 'comment', post.id);
+      }
+      if (reaction) {
+        await react(bot, post.id, reaction);
+        if (!done) { done = true; st.commented.push(`${post.id}:${bot.id}`); st.engaged.push(post.id); }
+        stats.reactions++;
+        recordEngagement(draft, post.id, { comment: null, reaction }, Date.now(), bot.id);
+        try { await brains.save(bot.id, draft); } catch (e) { console.warn(`${bot.name}: memory not saved (${errCode(e)})`); }
+        await log(bot, 'reaction', post.id, reaction); await tell(bot, post.uid, 'reaction', post.id, reaction);
+      }
+      if (done) { engaged++; console.log(`${bot.name} engaged with post ${post.id} (${comment ? 'comment' : 'reaction'})`); }
     } catch (e) {
       if (e instanceof BudgetStop || isQuotaError(e)) throw e;
-      console.warn(`${bot.name}: engagement failed (${errCode(e)}).`);
-      try { const b = brains.copy(await brains.load(bot.id)); brainFailure(b, Date.now(), bot.id); await brains.save(bot.id, b); } catch { /* best effort */ }
+      if (done) { engaged++; console.warn(`${bot.name}: part of the engagement on ${post.id} failed after the comment was posted (${errCode(e)}); it will not be repeated.`); }
+      else console.warn(`${bot.name}: engagement failed (${errCode(e)}).`);
+      noteError(bot.id, 'engage', e);
+      if (!done) { try { const b = brains.copy(await brains.load(bot.id)); brainFailure(b, Date.now(), bot.id); await brains.save(bot.id, b); } catch { /* best effort */ } }
     }
   }
 }
@@ -378,7 +404,7 @@ async function work() {
   const botMap = new Map(bots.map((b) => [b.id, b]));
   const st = await loadState();
   const stats = { posts: 0, comments: 0, reactions: 0, chats: 0 };
-  const global = (await fs.get('settings/global')) || {};
+  const global = siteGlobal;
 
   // 2. auto posts
   if (PILOT_ONLY) { if (nPosts > 0) await pilotPosts(bots, st, stats); }
@@ -449,11 +475,17 @@ async function work() {
   // 5. chat replies (the rows fetched above, plus rows that arrived since if there is room)
   try {
     const inbox = pending.length ? pending : [];
+    // a pilot bot whose stored memory is not its own is quarantined: its rows are left exactly as they are (pending, no attempt counted,
+    // no further reads) until an admin resets that memory. The message is not lost because of a fault that is not the message's.
+    if (PILOT_ONLY) for (const id of PILOT_BOT_IDS) if (inbox.some((m) => m.botId === id)) { try { await brains.load(id); } catch (e) { if (e instanceof BudgetStop || isQuotaError(e)) throw e; /* anything else: answerPilot meets it again per row */ } }
     for (const m of inbox) {
       if (budget.hardReached) break;
+      if (PILOT_ONLY && brains.bad.has(m.botId)) { noteError(m.botId, 'chat', brains.bad.get(m.botId)); continue; }
       try { if ((await answerRow(m, botMap.get(m.botId), st)) === 'answered') stats.chats++; }
       catch (e) {
         if (e instanceof BudgetStop || isQuotaError(e)) throw e; // stop the whole run, the row stays pending
+        if (e instanceof BrainOwnerError) { console.warn(`Reply for inbox row ${m.id} not possible: the memory of ${m.botId} is quarantined; the row stays pending.`); noteError(m.botId, 'chat', e); continue; }
+        noteError(m.botId, 'chat', e);
         console.warn(`Reply for inbox row ${m.id} failed (${errCode(e)}); it stays pending.`);
         await recordFailure(m, e);
       }
@@ -465,26 +497,64 @@ async function work() {
   console.log(`Done: ${stats.posts} post(s), ${stats.comments} comment(s), ${stats.reactions} reaction(s), ${stats.chats} chat repl${stats.chats === 1 ? 'y' : 'ies'}.`);
 }
 
+// ------------------------------------------------------------ status for the Admin panel (counters, health words, error CODES only)
+// Written with the UNMETERED client so that a run that hit its read budget can still report. Failures here never fail the run.
+// Only while the kill switch is ON (rules enforce it too): with the switch OFF the runner writes nothing.
+async function writeStatuses() {
+  if (DRY || !PILOT_ONLY || !token) return;
+  const now = clock();
+  for (const id of PILOT_BOT_IDS) {
+    const quarantined = brains.bad.has(id);
+    const brain = brains.cache.get(id);
+    const err = quarantined ? 'memory-owner' : botErrors.get(id) || '';
+    if (!brain && !quarantined && !err) continue;
+    const patch = botStatusPatch(quarantined ? null : brain, { botId: id, now, health: quarantined ? 'quarantined' : 'ok', error: err });
+    try { await rawFs.patch(`botStatus/${id}`, patch, Object.keys(patch)); budget.addWrite(); }
+    catch (e) { console.warn(`status of ${id} not saved (${errCode(e)})`); }
+  }
+}
+async function writeHeartbeat(event) {
+  if (DRY || !token) return;
+  try {
+    const prev = await rawFs.get('botStatus/runner'); budget.addRead(1);
+    await rawFs.set('botStatus/runner', nextHeartbeat(prev, event, clock())); budget.addWrite();
+  } catch (e) { console.warn(`runner heartbeat not saved (${errCode(e)})`); }
+}
+
 async function main() {
   await signIn();
-  // FAIL-CLOSED kill switch: only an explicit botsEnabled === true lets the bots run.
-  const global = await fs.get('settings/global');
-  if (!global || global.botsEnabled !== true) {
-    console.log(`Bots are OFF (${global ? 'settings/global.botsEnabled is not true' : 'settings/global does not exist'}). Switch them on in Admin -> AI Bots. Nothing to do.`);
-    return;
-  }
-  budget.load(await fs.get('botState/budget'));
-  if (budget.hardReached) { console.log(`Daily read budget reached (${budget.usedToday}/${budget.daily}). Stopping; it resets at midnight Pacific time.`); }
-  else {
-    try { await work(); }
-    catch (e) {
-      if (e instanceof BudgetStop) console.log(`Stopping cleanly. ${e.message}. Unanswered messages stay pending.`);
-      else if (isQuotaError(e)) console.log('Firestore answered 429 / quota exceeded. Stopping cleanly and NOT retrying.');
-      else throw e;
+  const ev = { ok: true, full: FULL, botsOn: false, error: '', reads: 0, readsCap: 0, quarantined: [] };
+  try {
+    // FAIL-CLOSED kill switch: only an explicit botsEnabled === true lets the bots run.
+    const global = await fs.get('settings/global');
+    siteGlobal = global || {};
+    if (!global || global.botsEnabled !== true) {
+      console.log(`Bots are OFF (${global ? 'settings/global.botsEnabled is not true' : 'settings/global does not exist'}). Switch them on in Admin -> AI Bots. Nothing to do.`);
+      return;
     }
+    ev.botsOn = true;
+    LIMITS_NOW = effectiveLimits(global.pilotLimits);                 // set in the Admin panel; invalid values are ignored
+    if (LIMITS_NOW.dailyReads) budget.applyDaily(LIMITS_NOW.dailyReads);
+    budget.load(await fs.get('botState/budget'));
+    if (budget.hardReached) { console.log(`Daily read budget reached (${budget.usedToday}/${budget.daily}). Stopping; it resets at midnight Pacific time.`); }
+    else {
+      try { await work(); }
+      catch (e) {
+        if (e instanceof BudgetStop) console.log(`Stopping cleanly. ${e.message}. Unanswered messages stay pending.`);
+        else if (isQuotaError(e)) console.log('Firestore answered 429 / quota exceeded. Stopping cleanly and NOT retrying.');
+        else throw e;
+      }
+    }
+    if (!DRY) { try { await budget.save(fs, { maintenanceDone }); } catch (e) { console.warn(`read counter not saved (${errCode(e)})`); } }
+    console.log(budget.summary());
+  } catch (e) {
+    ev.ok = false; ev.error = errCode(e); throw e;
+  } finally {
+    if (ev.botsOn) { ev.reads = budget.usedToday; ev.readsCap = budget.daily; }
+    ev.quarantined = brains.quarantined();
+    if (ev.botsOn) await writeStatuses();
+    if (ev.botsOn) await writeHeartbeat(ev);      // while the kill switch is OFF the runner writes nothing at all
   }
-  if (!DRY) { try { await budget.save(fs, { maintenanceDone }); } catch (e) { console.warn(`read counter not saved (${errCode(e)})`); } }
-  console.log(budget.summary());
 }
 
 main().catch((e) => { console.error(e.message || e); process.exit(1); });

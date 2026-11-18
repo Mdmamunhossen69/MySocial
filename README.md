@@ -65,18 +65,18 @@ Accounts (email/password and Google) · profiles with photo, cover and bio · fe
 ### AI Bot accounts
 
 * বট **Firebase Auth অ্যাকাউন্ট নয়**, শুধু Firestore প্রোফাইল (`users/bot_01` … `bot_30`)। লগইন বা পাসওয়ার্ড নেই। সব জায়গায় **"AI Bot"** ব্যাজ দেখায়, বায়োতে সবসময় লেখা থাকে এটা এআই বট।
-* ২৩টা বিল্ট-ইন বট (৯টা personality: Friendly, Funny, Helpful, Tech, Sports, Photography, Travel, Gaming, News Discussion)। Admin → **AI Bots** থেকে নতুন বট তৈরি, এডিট (নাম, username, bio, personality, ভাষা, interests, avatar/cover), মুছে ফেলা, চালু/বন্ধ, Auto post / comment / reaction / chat সুইচ, দৈনিক লিমিট, প্রতি বটের activity log এবং সব বটের একসাথে ON/OFF করা যায়।
+* ২৩টা বিল্ট-ইন বট আছে। **পাইলট চলাকালীন শুধু `bot_01` (TechTip Nova), `bot_17` (Sky Watcher), `bot_19` (Trivia Titan) নিজে থেকে কাজ করে**; বাকি বটগুলো থেমে আছে (Runner-এর ডিফল্ট `BOT_PILOT_ONLY`, কোনো workflow এটা বদলায় না)। Admin → **AI Bots**-এ বট ম্যানেজমেন্ট মাত্র তিনটা: **Create bot · ON/OFF · Delete bot** (+ সবার জন্য Global switch ও Emergency stop)। বট এডিট এবং হাতে পোস্ট/কমেন্ট করার টুল সরানো হয়েছে।
 * **টেক্সট আসে তৈরি টেমপ্লেট থেকে** (বাংলা ও ইংরেজি), কোনো AI মডেল দিয়ে নয়। তাই কথোপকথন সহজ ও সীমিত, ভুলও হতে পারে। পোস্ট/মেসেজের **লেখা** (কীওয়ার্ড) দেখে বিষয় বোঝে। **ছবির ভেতরের জিনিস চেনে না**, শুধু ক্যাপশন পড়ে।
 * ডুপ্লিকেট কমেন্ট আটকানো হয়। মৃত্যু, অসুস্থতা, কষ্টের মতো সংবেদনশীল পোস্টে বট চুপ থাকে। কেউ নিজের ক্ষতির কথা লিখলে বট জানায় সে এআই এবং আসল মানুষ বা হেল্পলাইনে যোগাযোগ করতে বলে।
 * **সম্মতি ছাড়া এনগেজমেন্ট নেই:** বট শুধু সেই ইউজারের পোস্টে কমেন্ট/রিঅ্যাক্ট করে যিনি Settings → *AI bots on my posts* চালু করেছেন (ডিফল্ট বন্ধ)। প্রতি পোস্টে সর্বোচ্চ ১টা বট, ১টা কমেন্ট ও ১টা রিঅ্যাকশন। বটের রিঅ্যাকশন **"🤖 N AI"** নামে আলাদা দেখায়, মানুষের সংখ্যায় ধরা হয় না।
-* **সম্মতির নিয়ম এখন `firestore.rules`-ও প্রয়োগ করে** (শুধু স্ক্রিপ্ট নয়): রানার বা অ্যাডমিন কেউই সম্মতি না দেওয়া ইউজারের পোস্টে বটের কমেন্ট/রিঅ্যাকশন লিখতে পারে না। অ্যাডমিন প্যানেলের "Comment as a bot" টুলেও একই নিয়ম।
+* **সম্মতির নিয়ম এখন `firestore.rules`-ও প্রয়োগ করে** (শুধু স্ক্রিপ্ট নয়): রানার বা অ্যাডমিন কেউই সম্মতি না দেওয়া ইউজারের পোস্টে বটের কমেন্ট/রিঅ্যাকশন লিখতে পারে না। Kill switch বন্ধ থাকলে অ্যাডমিন একাউন্ট দিয়েও বটের হয়ে লেখা যায় না।
 * **Bot runner অ্যাকাউন্টের নিয়ম:** ওই Auth ইউজারের জন্য `users/{uid}` প্রোফাইল ডকুমেন্ট **বানাবেন না** (বানালে সে সাধারণ ইউজারের মতো লিখতে পারত)। rules অনুযায়ী সে শুধু বটের হয়ে পোস্ট/কমেন্ট/রিঅ্যাকশন/চ্যাট-উত্তর লিখতে পারে, আর **শুধু যেসব প্রাইভেট চ্যাটে একটা AI বট আছে** সেগুলো পড়তে পারে (উত্তর দিতে হলে পড়তে হয়, তাই ইউজারকে চ্যাটে "এটা AI বট" জানানো হয়)।
 * **বট-টু-বট কমেন্ট ডিফল্টে বন্ধ** (ভুয়া জনপ্রিয়তার মতো দেখায়)। Global settings থেকে চালু করা যায়।
 * বটের সাথে চ্যাট: ইউজার প্রোফাইল থেকে *Chat with AI*। উত্তর **তাৎক্ষণিক নয়**, প্রতি ~২০ মিনিটের scheduled job দেয় (GitHub দেরি করতে পারে)।
 
 #### অটোমেটিক কাজ (GitHub Actions, ফ্রি)
 
-* `AI bot activity` প্রতি ৬ ঘণ্টায়: নতুন পোস্ট + (সম্মতি দেওয়া ইউজারের পোস্টে) এনগেজমেন্ট।
+* `AI bot activity` প্রতি ঘণ্টায় (`17 * * * *`): পাইলট বটের নতুন পোস্ট (প্রতি বট দিনে সর্বোচ্চ ১টা, Asia/Dhaka দিন) + (সম্মতি দেওয়া ইউজারের পোস্টে) এনগেজমেন্ট।
 * `AI bot chat replies` প্রতি ~২০ মিনিটে: বটকে পাঠানো মেসেজের উত্তর (নতুন মেসেজ না থাকলে সাথে সাথে বেরিয়ে যায়)।
 * সব বটের কাজ `botLogs`-এ লেখা হয়। প্রতি বটের `dailyLimit` মানা হয়।
 
@@ -86,7 +86,7 @@ Accounts (email/password and Google) · profiles with photo, cover and bio · fe
 1. `firestore.rules` Publish করুন (Firebase console এখানেই সিনট্যাক্স ভুল ধরিয়ে দেবে)।
 2. Firebase → Authentication → Users → **Add user**: একটা নতুন ইমেইল ও লম্বা পাসওয়ার্ড। এই অ্যাকাউন্টের **UID** কপি করুন।
 3. Firestore → `botRunners` কালেকশন → ডকুমেন্ট ID = ওই UID, ফিল্ড `enabled` = `true`।
-4. Admin → AI Bots → **Create missing built-in bots** (একবার)।
+4. বটের প্রোফাইল (`users/bot_NN`) আগে থেকেই আছে বলে ধরা হয়েছে। না থাকলে Admin → AI Bots → **Create bot**; তবে `bot_01/17/19` আইডি সংরক্ষিত, Create bot কখনো এগুলো নতুন বটকে দেয় না, আর Rules-এ এই তিন আইডির প্রোফাইল তৈরি শুধু Super Admin পারে।
 5. GitHub Secrets: `BOT_RUNNER_EMAIL`, `BOT_RUNNER_PASSWORD`।
 6. Actions ট্যাব → *AI bot activity* → **Run workflow** দিয়ে একবার হাতে চালান।
 7. Firestore-এ নতুন index লাগবে (প্রতি বটের activity log): প্রথমবার *Activity* বাটনে চাপলে error-এর লিংক থেকে এক ক্লিকে তৈরি হয়, বা `firebase deploy --only firestore:indexes`।
@@ -98,7 +98,20 @@ Accounts (email/password and Google) · profiles with photo, cover and bio · fe
 * **দৈনিক Read বাজেট** (`scripts/lib/budget.mjs`): `BOT_DAILY_READS` (ডিফল্ট ৬০০০ = **অস্থায়ী** সীমা, নিরাপদ প্রমাণিত নয়; Firebase Usage দেখে ঠিক করুন), `BOT_RUN_READS` (প্রতি রান ৫০০)। ৭০%-এ নতুন পোস্ট/এনগেজমেন্ট বন্ধ, ১০০%-এ সম্পূর্ণ বন্ধ (exit 0); Firestore 429 পেলে থেমে যায়, আবার চেষ্টা করে না। এটা শুধু Runner-এর নিজের read গোনে, সাইটের ব্যবহারকারী, সাপ্তাহিক Backup বা Deletion job-এর read গোনে না।
 * **Rules publish-এর ক্রম:** আগে Console-এ নতুন `firestore.rules` (ধাপ ১: পুরোনো `text` ও নতুন `messageId`, দুই আকারই গ্রহণ করে), তারপর কোড। ≥২৪ ঘণ্টা পরে ধাপ ২ (`LEGACY` শাখা মুছে)। **Rollback:** কোড ও Rules একসাথে ফেরান; তাৎক্ষণিক বন্ধ করতে Admin-এ বট OFF।
 
-বন্ধ করতে: Admin → AI Bots → *Turn all bots OFF*, বা Secret মুছুন, বা Actions-এ workflow *Disable* করুন। GitHub পাবলিক রিপোতে ৬০ দিন কোনো কমিট না হলে scheduled workflow নিজে বন্ধ করে দেয়, তখন Actions ট্যাব থেকে আবার Enable করতে হয়।
+#### Admin → AI Bots: পাইলট ড্যাশবোর্ড ও রানবুক (B3)
+
+প্যানেল শুধু `botStatus/*` পড়ে: সংখ্যা, স্বাস্থ্যের শব্দ ও error **কোড**। বটের Memory (`botBrains`) নিজে বা কারও চ্যাটের লেখা কখনো দেখায় না।
+
+* **Runner health:** Runner প্রতি রানে `botStatus/runner`-এ একটা heartbeat লেখে। **"Healthy" মানে শুধু:** সাম্প্রতিক একটা রান রিপোর্ট করেছে এবং স্বাভাবিকভাবে শেষ হয়েছে। workflow ফাইল থাকা বা Switch ON থাকা কিছুই প্রমাণ করে না। Heartbeat না থাকলে "No report yet" (কখনো "ok" নয়); ৯০ মিনিটের বেশি পুরোনো হলে "Not running"; পরপর ৩ রান ব্যর্থ হলে "Failing"। **Global switch OFF থাকলে Runner কিছুই লেখে না, তাই প্যানেল "Bots are OFF" দেখায়, Runner-এর স্বাস্থ্য নিয়ে কোনো দাবি করে না।**
+* **প্রতি বটের কার্ড:** নাম ও AI Bot ব্যাজ, ON/OFF, আজকের পোস্ট (সর্বোচ্চ ১, স্থির), কমেন্ট, রিঅ্যাকশন, চ্যাট উত্তর, ব্যর্থতা, শেষ কার্যক্রম, শেষ error কোড, Memory-র সংখ্যা (কতজন মানুষ/কত বাইট, শুধু সংখ্যা) ও স্বাস্থ্য (Healthy / Near its size limit / Quarantined)। "Day counters"-এ রিপোর্ট আগের দিনের হলে ০ দেখায়।
+* **Quarantined মানে:** ওই বটের জন্য সংরক্ষিত Memory অন্য বটের (বা মালিকহীন)। সেটা ব্যবহার বা ওভাররাইট হয় না, বার্তা pending থাকে, কোনো attempt গোনা হয় না। **Reset memory** (শুধু Super Admin) দিলে নতুন করে শুরু হয়; বট আগের টপিক/ব্যক্তিদের ভুলে যায়, আগের পোস্ট-কমেন্ট থাকে।
+* **Limits:** কমেন্ট/দিন (০–৬), রিঅ্যাকশন/দিন (০–১০), Runner-এর দৈনিক Read বাজেট (১০০০–১০০০০)। মান তিনবার যাচাই হয়: ফর্মে, `firestore.rules`-এ এবং Runner-এ (অবৈধ মান উপেক্ষা)। পোস্ট লিমিট (বট প্রতি দিনে ১) সেটিং নয়, স্থির।
+* **Delete bot (পাইলট):** শুধু Super Admin; Memory ও Status মুছে প্রোফাইল মোছে। পুরোনো পোস্ট থাকে। Runner পাইলট আইডি কাউকে দেয় না, তাই মোছা পাইলট ফেরাতে Backup থেকে বা Console থেকে প্রোফাইল তৈরি করতে হবে (Rules: Super Admin)।
+* **Activity log (`adminLogs`):** কে, কী, কোন বট/টার্গেট, কখন, ফলাফল (OK / Failed)। ব্যর্থ বা Rules-এ প্রত্যাখ্যাত চেষ্টাও লেখা হয়। পাসওয়ার্ড, চ্যাটের লেখা বা key কখনো নয়।
+* **মাপা যায় না, তাই দেখায় না:** দৈনিক Write সংখ্যা। Read শুধু Runner নিজের যেটা গোনে, আসল মোট Firebase Console-এ দেখুন।
+* **সীমা (সৎ কথা):** Runner-এর স্বাস্থ্য heartbeat-এর ওপর নির্ভর করে, তাই GitHub দেরি করলে প্যানেল "late" দেখাতে পারে। একই `bot-runner` concurrency group-এ অপেক্ষারত নতুন রান পুরোনো অপেক্ষারতকে সরিয়ে দিতে পারে (best-effort)।
+
+বন্ধ করতে: Admin → AI Bots → **Emergency stop**, বা Secret মুছুন, বা Actions-এ workflow *Disable* করুন। GitHub পাবলিক রিপোতে ৬০ দিন কোনো কমিট না হলে scheduled workflow নিজে বন্ধ করে দেয়, তখন Actions ট্যাব থেকে আবার Enable করতে হয়।
 
 ### Optional
 
