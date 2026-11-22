@@ -41,7 +41,8 @@ export const revOf = (doc) => (doc && REVS.get(doc)) || null;
 export const decodeDoc = (d) => { const o = { id: idOf(d.name), path: d.name, ...fromFields(d.fields) }; if (d.updateTime) REVS.set(o, d.updateTime); return o; };
 // "the document changed (or exists / is missing) since I read it": Firestore answers a failed precondition with FAILED_PRECONDITION
 // (HTTP 400) or ABORTED (HTTP 409); both mean "re-read before writing".
-export const isConflict = (e) => /FAILED_PRECONDITION|ABORTED|->\s*(409|412)\b/.test(String((e && e.message) || e));
+// FAILED_PRECONDITION (HTTP 400), ABORTED / ALREADY_EXISTS (409), 412, and NOT_FOUND (404: a conditional write on a document that vanished meanwhile).
+export const isConflict = (e) => /FAILED_PRECONDITION|ABORTED|ALREADY_EXISTS|NOT_FOUND|->\s*(404|409|412)\b/.test(String((e && e.message) || e));
 
 export function createClient({ projectId, fsUrl = 'https://firestore.googleapis.com', getToken }) {
   const docs = `projects/${projectId}/databases/(default)/documents`;
@@ -81,10 +82,17 @@ export function createClient({ projectId, fsUrl = 'https://firestore.googleapis.
     // replace a whole document (no update mask = overwrite).
     //   { ifUpdateTime: <revOf(doc)> }  only if the document is still exactly the version that was read (optimistic locking)
     //   { ifAbsent: true }              only if the document does not exist yet
-    // A failed condition throws an error for which isConflict(e) is true. The answer (the written document) carries its new updateTime.
+    // A conditional write goes through :commit with the precondition in the REQUEST BODY (writes[].currentDocument). The query-string form
+    // (?currentDocument.updateTime=) is NOT used: the real Firestore Emulator (CI, tests/emulator/rest-concurrency.mjs) did not honour it.
+    // A failed condition throws an error for which isConflict(e) is true. The answer carries the new updateTime ({ name, updateTime }).
     async set(path, data, { ifUpdateTime, ifAbsent } = {}) {
-      const cond = ifUpdateTime ? `?currentDocument.updateTime=${encodeURIComponent(ifUpdateTime)}` : ifAbsent ? '?currentDocument.exists=false' : '';
-      return call(`${base}/${path}${cond}`, { method: 'PATCH', body: { fields: toFields(data) } });
+      if (!ifUpdateTime && !ifAbsent) return call(`${base}/${path}`, { method: 'PATCH', body: { fields: toFields(data) } });
+      const name = `${docs}/${path}`;
+      const r = await call(`${fsUrl}/v1/${docs}:commit`, {
+        method: 'POST',
+        body: { writes: [{ update: { name, fields: toFields(data) }, currentDocument: ifUpdateTime ? { updateTime: ifUpdateTime } : { exists: false } }] }
+      });
+      return { name, updateTime: (r && r.writeResults && r.writeResults[0] && r.writeResults[0].updateTime) || null };
     },
     // runQuery with a structuredQuery; returns decoded docs
     async query(structuredQuery, parent = '') {

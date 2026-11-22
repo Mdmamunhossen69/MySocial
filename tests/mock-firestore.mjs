@@ -92,11 +92,23 @@ export function startMock({ port = 0, seed = {}, authUsers = ['runner1'], runner
         if (rest.endsWith(':commit')) {
           if (fault.commitAfter !== null) { if (fault.commitAfter === 0) { fault.commitAfter = null; return send(res, 500, { error: 'injected commit failure' }); } fault.commitAfter--; }
           // all-or-nothing like Firestore: judge every write first, apply only if all are allowed
-          const plan = [];
+          const plan = []; const results = [];
           for (const w of body.writes) {
             if (w.delete) { const p = w.delete.split('/documents/')[1]; if (!ok(req, 'delete', p)) return forbid(res); plan.push(() => { docs.delete(p); revs.delete(p); }); continue; }
             const p = w.update.name.split('/documents/')[1];
             const d = docs.get(p);
+            // whole-document write (fields, no update mask, no transforms) = create-or-replace, with the preconditions as the real API answers them:
+            // a version mismatch (or a missing document for an updateTime condition) is FAILED_PRECONDITION (400); "must not exist" on an existing document is ALREADY_EXISTS (409)
+            if (w.update.fields && !w.updateMask && !(w.updateTransforms || []).length) {
+              if (fault.setConflict > 0 && d) { fault.setConflict--; bump(p); }   // test only: another writer touches the document just before this write
+              const pre = w.currentDocument || {};
+              if (pre.exists === false && docs.has(p)) return send(res, 409, { error: { code: 409, status: 'ALREADY_EXISTS', message: 'Document already exists.' } });
+              if (pre.updateTime && (!docs.has(p) || stamp(p) !== pre.updateTime)) return send(res, 400, { error: { code: 400, status: 'FAILED_PRECONDITION', message: 'The document was changed since it was read.' } });
+              if (!ok(req, docs.has(p) ? 'update' : 'create', p, w.update.fields)) return forbid(res);
+              const at = plan.length;
+              plan.push(() => { docs.set(p, { fields: w.update.fields }); bump(p); results[at] = { updateTime: stamp(p) }; });
+              continue;
+            }
             if (w.currentDocument?.exists && !d) return send(res, 404, { error: 'missing ' + p });
             const nf = clone(d.fields);
             for (const t of w.updateTransforms || []) {
@@ -107,7 +119,7 @@ export function startMock({ port = 0, seed = {}, authUsers = ['runner1'], runner
             plan.push(() => { d.fields = nf; bump(p); });
           }
           plan.forEach((f) => f());
-          return send(res, 200, { writeResults: [{}] });
+          return send(res, 200, { writeResults: plan.map((_, i) => results[i] || {}) });
         }
         const isCollection = rest.split('/').length % 2 === 1;
         if (req.method === 'GET') {
@@ -130,12 +142,6 @@ export function startMock({ port = 0, seed = {}, authUsers = ['runner1'], runner
         }
         if (req.method === 'PATCH') {
           const masks = params.getAll('updateMask.fieldPaths');
-          // preconditions, as Firestore answers them: a version mismatch is FAILED_PRECONDITION (400), "must not exist" on an existing document is ALREADY_EXISTS (409)
-          // fault.setConflict: another writer touches the document just before this whole-document write (its version moves on)
-          if (fault.setConflict > 0 && !masks.length && docs.has(rest)) { fault.setConflict--; bump(rest); }
-          const wantTime = params.get('currentDocument.updateTime'), wantAbsent = params.get('currentDocument.exists') === 'false';
-          if (wantAbsent && docs.has(rest)) return send(res, 409, { error: { code: 409, status: 'ALREADY_EXISTS', message: 'Document already exists.' } });
-          if (wantTime && (!docs.has(rest) || stamp(rest) !== wantTime)) return send(res, 400, { error: { code: 400, status: 'FAILED_PRECONDITION', message: 'The document was changed since it was read.' } });
           if (fault.reactionFail > 0 && masks.some((m) => m.startsWith('reactions.'))) { fault.reactionFail--; return send(res, 500, { error: 'injected reaction failure' }); }
           if (!masks.length) {
             if (!ok(req, docs.has(rest) ? 'update' : 'create', rest, body.fields)) return forbid(res);
