@@ -57,5 +57,5 @@ jobs:
           node-version: 22
       - name: Install Firebase tools + rules-unit-testing (pinned in tests/emulator/package.json)
         run: cd tests/emulator && npm install --no-audit --no-fund
-      - name: Run the permission matrix on the real Firestore emulator
-        run: ./tests/emulator/node_modules/.bin/firebase emulators:exec --only firestore --project demo-mysocial "node tests/emulator/run.mjs"
+      - name: Run the permission matrix + the REST precondition checks on the real Firestore emulator
+        run: ./tests/emulator/node_modules/.bin/firebase emulators:exec --only firestore --project demo-mysocial "node tests/emulator/run.mjs && node tests/emulator/rest-concurrency.mjs"

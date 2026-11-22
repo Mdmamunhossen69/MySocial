@@ -45,7 +45,7 @@ test('/admins can only be written by a super admin, never for oneself, never for
 });
 
 test('staff-only collections have no open writes', () => {
-  for (const name of ['admins', 'adminLogs', 'settings', 'announcements', 'deletionRequests', 'system', 'botRunners', 'botState']) {
+  for (const name of ['admins', 'adminLogs', 'settings', 'announcements', 'deletionRequests', 'system', 'botRunners', 'botState', 'botBrains']) {
     for (const a of allows(block(name))) {
       if (!a.ops.some((o) => ['create', 'update', 'delete', 'write'].includes(o))) continue;
       assert.notEqual(a.cond.trim(), 'true', `${name}: open write`);
@@ -55,6 +55,14 @@ test('staff-only collections have no open writes', () => {
   assert.match(block('adminLogs'), /allow update, delete: if false;/, 'logs are immutable');
   assert.match(block('system'), /allow write: if false;/);
   assert.match(block('botRunners'), /allow write: if false;/);
+});
+
+test('botBrains: only the three pilot bots, only the runner writes (kill switch applies), nobody but a super admin can read or reset', () => {
+  const b = block('botBrains');
+  assert.match(b, /isPilotBrain\(botId\)/); assert.match(fn('isPilotBrain'), /\['bot_01', 'bot_17', 'bot_19'\]/);
+  assert.match(b, /allow create, update: if runnerOn\(\)/); assert.match(b, /request\.resource\.data\.botId == botId/);
+  assert.match(b, /hasOnly\(\['v', 'botId', 'own', 'people', 'counters', 'updatedAt'\]\)/);
+  assert.match(b, /allow read: if runnerReadOn\(\) \|\| isSuper\(\);/); assert.match(b, /allow delete: if isSuper\(\);/);
 });
 
 test('permanent deletion requests: super admin only, never staff or bots', () => {
@@ -69,7 +77,7 @@ test('users: owners cannot grant themselves bans, badges, bot flag or suspension
   assert.match(u, /request\.resource\.data\.get\('isBot', false\) == false/);
   assert.match(u, /isAdmin\(\)\s*&& \(isSuper\(\) \|\| !isStaffUid\(uid\)\)/, 'an admin must not edit/ban another staff member');
   assert.match(u, /isMod\(\)\s*&& !isStaffUid\(uid\)/, 'a moderator must not suspend staff');
-  assert.match(u, /allow delete: if isAdmin\(\) && resource\.data\.get\('isBot', false\) == true;/, 'only bot profiles can be deleted from the client');
+  assert.match(u, /allow delete: if isAdmin\(\) && resource\.data\.get\('isBot', false\) == true && \(isSuper\(\) \|\| !isPilotBrain\(uid\)\);/, 'only bot profiles can be deleted from the client, pilot bots only by a super admin');
 });
 
 test('moderators get only moderation powers: no settings, staff, logs, bot logs or announcements writes', () => {
@@ -85,7 +93,7 @@ test('moderators get only moderation powers: no settings, staff, logs, bot logs 
 
 test('settings/global only accepts the known fields with real booleans', () => {
   const s = block('settings');
-  assert.match(s, /keys\(\)\.hasOnly\(\['maintenance', 'maintenanceMessage', 'registrationOpen', 'botsEnabled', 'botToBotComments', 'updatedBy', 'updatedAt'\]\)/);
+  assert.match(s, /keys\(\)\.hasOnly\(\['maintenance', 'maintenanceMessage', 'registrationOpen', 'botsEnabled', 'botToBotComments', 'pilotLimits', 'updatedBy', 'updatedAt'\]\)/);
   assert.match(s, /'botsEnabled', true\) is bool/);
 });
 
@@ -102,7 +110,7 @@ test('AI bots: runner and admin can only act as bots, and only with the owner\'s
   assert.match(posts, /request\.resource\.data\.videoUrl == ''/, 'bots never post video');
   assert.match(posts, /hasOnly\(botIds\(\)\)/, 'the runner may only set bot-keyed reactions');
   // the runner is not allowed to write anything but bot content
-  for (const col of ['botState', 'botInbox']) assert.match(block(col), /isBotRunner\(\)/);
+  for (const col of ['botState', 'botInbox']) assert.match(block(col), /runnerReadOn\(\)/);
 });
 
 test('comments can be switched off by staff and are enforced for everybody', () => {
@@ -129,6 +137,6 @@ test('admin logs: only as yourself, with your real role and server time; reactio
 
 test('bot-runner can read ONLY private chats that include an AI bot (it must read them to answer)', () => {
   const chats = block('chats');
-  assert.match(chats, /isBotRunner\(\) && resource != null && resource\.data\.type == 'private' && resource\.data\.members\.hasAny\(botIds\(\)\)/);
-  assert.match(chats, /isBotRunner\(\)\s*&& get\(.*?chats\/\$\(chatId\)\)\.data\.type == 'private'\s*&& get\(.*?\)\.data\.members\.hasAny\(botIds\(\)\)/s);
+  assert.match(chats, /runnerReadOn\(\) && resource != null && resource\.data\.type == 'private' && resource\.data\.members\.hasAny\(botIds\(\)\)/);
+  assert.match(chats, /runnerReadOn\(\)\s*&& get\(.*?chats\/\$\(chatId\)\)\.data\.type == 'private'\s*&& get\(.*?\)\.data\.members\.hasAny\(botIds\(\)\)/s);
 });

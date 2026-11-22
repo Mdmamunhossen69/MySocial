@@ -49,6 +49,7 @@ export const SEED = {
   'admins/leg': { enabled: true }, 'admins/bad': { role: 'owner' },
   'botRunners/run': { enabled: true },
   'botState/runner': { used: '{}' },
+  'botBrains/bot_01': { v: 1, botId: 'bot_01', own: { recentFp: [], commented: [], used: [], posted: [], trivia: null }, people: { u1: { n: 1, last: 1 } }, counters: { day: '', posts: 0 }, updatedAt: 1 },
   // an OLD-shape row (still holds a text) and rows of the new pointer shape in different states
   'botInbox/i1': { fromUid: 'u1', botId: 'bot_01', text: 'hi', handled: false, chatId: 'bot_01_u1', createdAt: T(-3600e3) },
   'botInbox/i_ptr': { fromUid: 'u1', botId: 'bot_01', messageId: 'pm', handled: false, chatId: 'bot_01_u1', createdAt: T(-3600e3) },
@@ -57,6 +58,8 @@ export const SEED = {
   // a second bot-runner account (not an actor), used to check that it can never be promoted to staff
   'botRunners/run2': { enabled: true },
   'users/run2': { name: 'Runner Two', nameLower: 'runner two', bio: '', photo: '', cover: '', banned: false, settings: {} },
+  'botStatus/runner': { v: 1, day: '2026-11-16', runsToday: 3, failedToday: 0, consecutiveFailures: 0, botsOn: true, reads: 100, readsCap: 6000, quarantined: [] },
+  'botStatus/bot_01': { v: 1, botId: 'bot_01', day: '2026-11-16', posts: 1, comments: 0, reactions: 0, chats: 2, failures: 0, people: 1, bytes: 400, health: 'ok' },
   'botLogs/bl1': { botId: 'bot_01', kind: 'post', text: 'x' },
   'posts/p1': post('u1', { reactions: {} }),
   'posts/p2': post('u2', { reactions: { u1: 'like' } }),
@@ -114,8 +117,10 @@ cap('Users', 'Edit another staff member\'s bio', 'update', 'users/adm2', { bio: 
 cap('Users', 'Edit an AI bot profile', 'update', 'users/bot_01', { bio: 'I am an AI bot. New text.' }, ADM);
 cap('Users', 'Turn an AI bot into a normal user', 'update', 'users/bot_01', { isBot: false }, []);
 cap('Users', 'Create an AI bot profile', 'create', 'users/bot_05', { name: 'Bot Five', nameLower: 'bot five', bio: 'I am an AI bot.', banned: false, isBot: true }, ADM);
+cap('Users', 'Create a PILOT bot profile (its id is bound to a brain): super admin only', 'create', 'users/bot_19', { name: 'Trivia Titan', nameLower: 'trivia titan', bio: 'I am an AI bot.', banned: false, isBot: true }, ['super']);
 cap('Users', 'Create a non-bot profile for someone else', 'create', 'users/u7', { name: 'Seven', bio: '', banned: false }, []);
-cap('Users', 'Delete an AI bot profile', 'delete', 'users/bot_01', null, ADM);
+cap('Users', 'Delete an AI bot profile (not a pilot bot)', 'delete', 'users/bot_02', null, ADM);
+cap('Users', 'Delete a PILOT bot profile (it owns a memory and a status document)', 'delete', 'users/bot_01', null, ['super']);
 cap('Users', 'Delete a normal user profile from the client', 'delete', 'users/u2', null, []);
 cap('Users', 'Write to own saved posts', 'create', 'users/u1/saved/p1', { createdAt: { $srv: 1 } }, ['user']);
 
@@ -251,6 +256,56 @@ cap('AI bots', 'Edit a bot activity log', 'update', 'botLogs/bl1', { text: 'chan
 cap('AI bots', 'Delete a bot activity log', 'delete', 'botLogs/bl1', null, ADM);
 cap('AI bots', 'Read the runner state', 'get', 'botState/runner', null, ['runner']);
 cap('AI bots', 'Write the runner state', 'update', 'botState/runner', { used: '{"bot_01":["en:0"]}' }, ['runner']);
+const brain = (id, extra = {}) => ({ v: 1, botId: id, own: { recentFp: [], commented: [], used: [], posted: [], trivia: null }, people: {}, counters: { day: '', posts: 0 }, updatedAt: 2, ...extra });
+cap('Smart bot memory', 'Read a pilot bot memory', 'get', 'botBrains/bot_01', null, ['runner', 'super']);
+cap('Smart bot memory', 'Update a pilot bot memory (own document, valid shape)', 'update', 'botBrains/bot_01', brain('bot_01'), ['runner']);
+cap('Smart bot memory', 'Create the memory of another pilot bot', 'create', 'botBrains/bot_17', brain('bot_17'), ['runner']);
+cap('Smart bot memory', 'Create the memory of the third pilot bot', 'create', 'botBrains/bot_19', brain('bot_19'), ['runner']);
+cap('Smart bot memory', 'Create a memory for a bot that is NOT a pilot', 'create', 'botBrains/bot_02', brain('bot_02'), []);
+cap('Smart bot memory', 'Create a memory for a made-up id', 'create', 'botBrains/bot_99', brain('bot_99'), []);
+cap('Smart bot memory', 'Write bot_17 memory labelled as bot_01 (id mismatch)', 'create', 'botBrains/bot_17', brain('bot_01'), []);
+cap('Smart bot memory', 'Overwrite bot_01 memory labelled as bot_17 (id mismatch)', 'update', 'botBrains/bot_01', brain('bot_17'), []);
+cap('Smart bot memory', 'Memory with an extra field (e.g. free text)', 'update', 'botBrains/bot_01', brain('bot_01', { note: 'private words' }), []);
+cap('Smart bot memory', 'Memory with a wrong version number', 'update', 'botBrains/bot_01', brain('bot_01', { v: 2 }), []);
+cap('Smart bot memory', 'Memory whose people is not a map', 'update', 'botBrains/bot_01', brain('bot_01', { people: ['u1'] }), []);
+cap('Smart bot memory', 'Memory with more than 60 people', 'update', 'botBrains/bot_01', brain('bot_01', { people: Object.fromEntries(Array.from({ length: 61 }, (_, i) => ['user' + i, { n: 1 }])) }), []);
+cap('Smart bot memory', 'Memory with exactly 60 people', 'update', 'botBrains/bot_01', brain('bot_01', { people: Object.fromEntries(Array.from({ length: 60 }, (_, i) => ['user' + i, { n: 1 }])) }), ['runner']);
+cap('Smart bot memory', 'Delete a pilot bot memory (reset)', 'delete', 'botBrains/bot_01', null, ['super']);
+
+// ---------------------------------------------------------------- status shown in the Admin panel (non-sensitive counters only)
+const hb = (extra = {}) => ({ v: 1, day: '2026-11-16', runsToday: 4, failedToday: 0, consecutiveFailures: 0, botsOn: true, reads: 120, readsCap: 6000, quarantined: [], lastRunAt: { $srv: 1 }, updatedAt: { $srv: 1 }, ...extra });
+const st = (id, extra = {}) => ({ v: 1, botId: id, day: '2026-11-16', posts: 1, comments: 2, reactions: 3, chats: 4, failures: 0, people: 5, bytes: 1200, health: 'ok', updatedAt: { $srv: 1 }, ...extra });
+cap('Bot status', 'Read the runner heartbeat', 'get', 'botStatus/runner', null, [...STAFF, 'runner']);
+cap('Bot status', 'Read the status of a pilot bot', 'get', 'botStatus/bot_01', null, STAFF);
+cap('Bot status', 'Write the runner heartbeat', 'update', 'botStatus/runner', hb(), ['runner']);
+cap('Bot status', 'Heartbeat with an extra field', 'update', 'botStatus/runner', hb({ note: 'free text' }), []);
+cap('Bot status', 'Heartbeat with a wrong version', 'update', 'botStatus/runner', hb({ v: 2 }), []);
+cap('Bot status', 'Heartbeat with a text where a number belongs', 'update', 'botStatus/runner', hb({ runsToday: 'many' }), []);
+cap('Bot status', 'Heartbeat with a long error text (not a code)', 'update', 'botStatus/runner', hb({ lastError: 'x'.repeat(41) }), []);
+cap('Bot status', 'Heartbeat naming more than three quarantined bots', 'update', 'botStatus/runner', hb({ quarantined: ['bot_01', 'bot_17', 'bot_19', 'bot_02'] }), []);
+cap('Bot status', 'Write the status of a pilot bot', 'update', 'botStatus/bot_01', st('bot_01'), ['runner']);
+cap('Bot status', 'Write the status of another pilot bot', 'create', 'botStatus/bot_17', st('bot_17'), ['runner']);
+cap('Bot status', 'Status of a bot that is not a pilot', 'create', 'botStatus/bot_02', st('bot_02'), []);
+cap('Bot status', 'Status labelled as another bot', 'update', 'botStatus/bot_01', st('bot_17'), []);
+cap('Bot status', 'Status with an extra field (e.g. free text)', 'update', 'botStatus/bot_01', st('bot_01', { lastMessage: 'private words' }), []);
+cap('Bot status', 'Status with an unknown health word', 'update', 'botStatus/bot_01', st('bot_01', { health: 'great' }), []);
+cap('Bot status', 'Status with a text where a number belongs', 'update', 'botStatus/bot_01', st('bot_01', { posts: 'one' }), []);
+cap('Bot status', 'Delete a bot status document', 'delete', 'botStatus/bot_01', null, ADM);
+
+// ---------------------------------------------------------------- limits an admin can set (settings/global.pilotLimits)
+const lim = (pilotLimits) => ({ botsEnabled: true, pilotLimits, updatedBy: 'x', updatedAt: { $srv: 1 } });
+cap('Settings', 'Set valid pilot limits', 'update', 'settings/global', lim({ commentsPerDay: 3, reactionsPerDay: 5, dailyReads: 6000 }), ADM);
+cap('Settings', 'Pilot limits at the exact upper bounds', 'update', 'settings/global', lim({ commentsPerDay: 6, reactionsPerDay: 10, dailyReads: 10000 }), ADM);
+cap('Settings', 'Pilot limits at the exact lower bounds', 'update', 'settings/global', lim({ commentsPerDay: 0, reactionsPerDay: 0, dailyReads: 1000 }), ADM);
+cap('Settings', 'Too many comments per day', 'update', 'settings/global', lim({ commentsPerDay: 7 }), []);
+cap('Settings', 'Too many reactions per day', 'update', 'settings/global', lim({ reactionsPerDay: 11 }), []);
+cap('Settings', 'A read budget above the free quota ceiling', 'update', 'settings/global', lim({ dailyReads: 10001 }), []);
+cap('Settings', 'A read budget too small to work', 'update', 'settings/global', lim({ dailyReads: 999 }), []);
+cap('Settings', 'A negative limit', 'update', 'settings/global', lim({ commentsPerDay: -1 }), []);
+cap('Settings', 'A fractional limit', 'update', 'settings/global', lim({ commentsPerDay: 1.5 }), []);
+cap('Settings', 'A text limit', 'update', 'settings/global', lim({ commentsPerDay: '3' }), []);
+cap('Settings', 'A posts-per-day limit (does not exist: fixed at 1)', 'update', 'settings/global', lim({ postsPerDay: 5 }), []);
+cap('Settings', 'Limits that are not a map', 'update', 'settings/global', lim([3]), []);
 cap('AI bots', 'Read the runner registration', 'get', 'botRunners/run', null, ['runner']);
 cap('AI bots', 'Register a new bot runner', 'create', 'botRunners/u1', { enabled: true }, []);
 

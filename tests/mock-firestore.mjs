@@ -6,21 +6,25 @@ import { toFields, fromFields } from '../scripts/lib/firestore-rest.mjs';
 import { makeRulesGate } from './mock-rules.mjs';
 
 // rules: true  ->  user-token requests are checked against firestore.rules (see mock-rules.mjs); default off.
-export function startMock({ port = 0, seed = {}, authUsers = ['runner1'], runnerPassword = 'secret', rules = false, faults = {} } = {}) {
+export function startMock({ port = 0, seed = {}, authUsers = ['runner1'], runnerPassword = 'secret', rules = false, faults = {}, hook = null } = {}) {
   const docs = new Map(); // "posts/P1" -> {fields}
+  // version stamps like Firestore's updateTime: bumped by EVERY write, so currentDocument.updateTime / exists preconditions work
+  const revs = new Map(); let revN = 0;
+  const bump = (p) => { revs.set(p, ++revN); };
+  const stamp = (p) => `2026-01-01T00:00:00.${String(revs.get(p) || 0).padStart(6, '0')}Z`;
   const authDeleted = [];
   const calls = [];
   let n = 0;
   // faults (test only): { authDelete: n } -> the next n Auth deletes answer 500; { commitAfter: k } -> after k good commits, ONE commit answers 500
   // createFail: n -> the next n creates inside a /messages collection answer 500; quota: true -> every query answers 429
-  const fault = { authDelete: faults.authDelete || 0, commitAfter: faults.commitAfter ?? null, createFail: faults.createFail || 0, quota: !!faults.quota };
+  const fault = { authDelete: faults.authDelete || 0, commitAfter: faults.commitAfter ?? null, createFail: faults.createFail || 0, reactionFail: faults.reactionFail || 0, quota: !!faults.quota, setConflict: faults.setConflict || 0 };
   const gate = rules ? makeRulesGate(docs) : null;
-  const put = (path, obj) => docs.set(path, { fields: toFields(obj) });
+  const put = (path, obj) => { docs.set(path, { fields: toFields(obj) }); bump(path); };
   Object.entries(seed).forEach(([p, o]) => put(p, o));
 
   const PRE = '/v1/projects/test-proj/databases/(default)/documents';
   const full = (p) => `projects/test-proj/databases/(default)/documents/${p}`;
-  const out = (p, d) => ({ name: full(p), fields: d.fields });
+  const out = (p, d) => ({ name: full(p), fields: d.fields, updateTime: stamp(p) });
   const parentOf = (p) => p.split('/').slice(0, -1).join('/');
   const send = (res, code, obj) => { res.writeHead(code, { 'Content-Type': 'application/json' }); res.end(JSON.stringify(obj)); };
 
@@ -50,6 +54,7 @@ export function startMock({ port = 0, seed = {}, authUsers = ['runner1'], runner
       const [path, qs = ''] = req.url.split('?');
       const params = new URLSearchParams(qs);
       calls.push(`${req.method} ${path}`);
+      if (hook) hook({ method: req.method, path: decodeURIComponent(path), put, docs });   // tests only: lets a test change the world in the middle of a run (e.g. flip the kill switch)
       try {
         if (path === '/token') { // OAuth: accept any well-formed JWT assertion
           const a = new URLSearchParams(body).get('assertion') || '';
@@ -87,11 +92,23 @@ export function startMock({ port = 0, seed = {}, authUsers = ['runner1'], runner
         if (rest.endsWith(':commit')) {
           if (fault.commitAfter !== null) { if (fault.commitAfter === 0) { fault.commitAfter = null; return send(res, 500, { error: 'injected commit failure' }); } fault.commitAfter--; }
           // all-or-nothing like Firestore: judge every write first, apply only if all are allowed
-          const plan = [];
+          const plan = []; const results = [];
           for (const w of body.writes) {
-            if (w.delete) { const p = w.delete.split('/documents/')[1]; if (!ok(req, 'delete', p)) return forbid(res); plan.push(() => docs.delete(p)); continue; }
+            if (w.delete) { const p = w.delete.split('/documents/')[1]; if (!ok(req, 'delete', p)) return forbid(res); plan.push(() => { docs.delete(p); revs.delete(p); }); continue; }
             const p = w.update.name.split('/documents/')[1];
             const d = docs.get(p);
+            // whole-document write (fields, no update mask, no transforms) = create-or-replace, with the preconditions as the real API answers them:
+            // a version mismatch (or a missing document for an updateTime condition) is FAILED_PRECONDITION (400); "must not exist" on an existing document is ALREADY_EXISTS (409)
+            if (w.update.fields && !w.updateMask && !(w.updateTransforms || []).length) {
+              if (fault.setConflict > 0 && d) { fault.setConflict--; bump(p); }   // test only: another writer touches the document just before this write
+              const pre = w.currentDocument || {};
+              if (pre.exists === false && docs.has(p)) return send(res, 409, { error: { code: 409, status: 'ALREADY_EXISTS', message: 'Document already exists.' } });
+              if (pre.updateTime && (!docs.has(p) || stamp(p) !== pre.updateTime)) return send(res, 400, { error: { code: 400, status: 'FAILED_PRECONDITION', message: 'The document was changed since it was read.' } });
+              if (!ok(req, docs.has(p) ? 'update' : 'create', p, w.update.fields)) return forbid(res);
+              const at = plan.length;
+              plan.push(() => { docs.set(p, { fields: w.update.fields }); bump(p); results[at] = { updateTime: stamp(p) }; });
+              continue;
+            }
             if (w.currentDocument?.exists && !d) return send(res, 404, { error: 'missing ' + p });
             const nf = clone(d.fields);
             for (const t of w.updateTransforms || []) {
@@ -99,10 +116,10 @@ export function startMock({ port = 0, seed = {}, authUsers = ['runner1'], runner
               nf[t.fieldPath] = { integerValue: String(nv) };
             }
             if (!ok(req, 'update', p, nf)) return forbid(res);
-            plan.push(() => { d.fields = nf; });
+            plan.push(() => { d.fields = nf; bump(p); });
           }
           plan.forEach((f) => f());
-          return send(res, 200, { writeResults: [{}] });
+          return send(res, 200, { writeResults: plan.map((_, i) => results[i] || {}) });
         }
         const isCollection = rest.split('/').length % 2 === 1;
         if (req.method === 'GET') {
@@ -121,19 +138,20 @@ export function startMock({ port = 0, seed = {}, authUsers = ['runner1'], runner
           const id = params.get('documentId') || `A${++n}`; const p = `${rest}/${id}`;
           if (!ok(req, 'create', p, body.fields)) return forbid(res);
           if (docs.has(p)) return send(res, 409, { error: 'ALREADY_EXISTS' });
-          docs.set(p, { fields: body.fields }); return send(res, 200, out(p, docs.get(p)));
+          docs.set(p, { fields: body.fields }); bump(p); return send(res, 200, out(p, docs.get(p)));
         }
         if (req.method === 'PATCH') {
           const masks = params.getAll('updateMask.fieldPaths');
+          if (fault.reactionFail > 0 && masks.some((m) => m.startsWith('reactions.'))) { fault.reactionFail--; return send(res, 500, { error: 'injected reaction failure' }); }
           if (!masks.length) {
             if (!ok(req, docs.has(rest) ? 'update' : 'create', rest, body.fields)) return forbid(res);
-            docs.set(rest, { fields: body.fields }); return send(res, 200, out(rest, docs.get(rest)));
+            docs.set(rest, { fields: body.fields }); bump(rest); return send(res, 200, out(rest, docs.get(rest)));
           }
           const existed = docs.has(rest);
           const d = { fields: clone((docs.get(rest) || { fields: {} }).fields) };
           masks.forEach((m) => { const v = getPathVal(body.fields, m); if (v !== undefined) setPath(d.fields, m, v); });
           if (!ok(req, existed ? 'update' : 'create', rest, d.fields)) return forbid(res);
-          docs.set(rest, d); return send(res, 200, out(rest, d));
+          docs.set(rest, d); bump(rest); return send(res, 200, out(rest, d));
         }
         return send(res, 404, { error: 'unsupported ' + req.method + ' ' + rest });
       } catch (e) { return send(res, 500, { error: String(e.message) }); }

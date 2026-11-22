@@ -40,11 +40,13 @@ Cloud Storage for Firebase availability on the no-cost plan has changed over tim
 | `users/{uid}/saved` | postId | createdAt |
 | `admins` | uid | role (`super_admin`/`admin`/`moderator`), addedBy, addedAt |
 | `adminLogs` | auto | actorUid, actorName, role, action, target, details, createdAt. Create-only; nobody can edit or delete |
-| `settings` | `global` | maintenance, maintenanceMessage, registrationOpen, botsEnabled, botToBotComments. Public read, admin write |
+| `settings` | `global` | maintenance, maintenanceMessage, registrationOpen, botsEnabled (must be exactly `true` for any bot to act), botToBotComments, pilotLimits{commentsPerDay 0-6, reactionsPerDay 0-10, dailyReads 1000-10000}. Public read, admin write, values validated by the rules |
 | `announcements` | auto | text, level, active, expiresAt, createdAt |
 | `deletionRequests` | uid | status (`pending`/`done`/`refused`), requestedBy, note. Super admin creates; the Action finishes it |
 | `system` | `backups` | last backup status written by the backup Action; super admin read-only |
 | `botInbox` | auto | fromUid, botId, chatId, text, handled. A user's message to a bot, answered by the bot Action |
+| `botBrains` | pilot bot id | independent memory of bot_01 / bot_17 / bot_19 (ids and counters only, never message text). Runner writes (kill switch ON); runner + super admin read; super admin deletes |
+| `botStatus` | `runner` or pilot bot id | NON-SENSITIVE status for the Admin panel: heartbeat (times, run/failure counters, reads) and per-bot counters, health word, error CODE (≤40 chars). Runner writes (kill switch ON); staff read |
 | `botLogs` | auto | botId, botName, kind (post/comment/reaction/chat), targetId, text, createdAt |
 | `posts` | auto | uid, authorName, text, image, videoUrl, hidden, commentsDisabled, visibility (`public`/`friends`/`me`/`group`), audience[uids], groupId, sharedFrom{postId,uid,authorName,text}, reactions{uid:type}, commentCount, shareCount, createdAt |
 | `posts/{id}/comments` | auto | uid, authorName, text, createdAt |
@@ -69,7 +71,7 @@ Cloud Functions need the paid plan, so counters live on the document. Rules only
 * `commentCount` / `shareCount` changing by at most 1.
 
 ### Admin panel code layout
-`js/admin/index.js` (sidebar + role gate, sections loaded on demand) with one module per section: `dashboard`, `reports`, `users`, `posts`, `content`, `bots`, `announcements`, `settings`, `logs`, `staff`, `server`, plus `common.js` (roles, activity log, chart). Bot logic: `js/bots-data.js` (profiles, post ideas), `js/bots-brain.js` (templates, topic detection, replies; pure, shared with the Node scripts), `js/bots.js` (Firestore actions).
+`js/admin/index.js` (sidebar + role gate, sections loaded on demand) with one module per section: `dashboard`, `reports`, `users`, `posts`, `content`, `bots` (+ `pilot.js`: pilot dashboard; pure logic in `js/brain/status.js`), `announcements`, `settings`, `logs`, `staff`, `server`, plus `common.js` (roles, activity log, chart). Bot logic: `js/bots-data.js` (profiles, post ideas), `js/bots-brain.js` (templates, topic detection, replies; pure, shared with the Node scripts), `js/bots.js` (Firestore actions).
 
 ## 4. Required composite indexes
 
@@ -100,6 +102,15 @@ At roughly 100–300 daily active users the free quota is usually enough; beyond
 * **App Check** — set `appCheckSiteKey` (reCAPTCHA v3) in `js/firebase-config.js` and enable enforcement for Firestore in the console. App Check is the only protection against scripted abuse of the public config.
 * All user text is HTML-escaped before rendering; links get `rel="noopener noreferrer"`.
 * Privacy settings (profile visibility, who can message) are enforced in the UI only; user profile documents (name, bio, photo) are readable by every signed-in user because names must show on posts. Post and story visibility **is** enforced by the rules.
+
+### Pilot bots: kill switch, concurrency and duplicates (final audit)
+
+* **Kill switch covers reads and writes.** `settings/global.botsEnabled` must be exactly `true`. While it is not, the rules (`runnerOn()` for writes, `runnerReadOn()` for reads) deny the runner every private read (inbox pointers, bot chats and their messages, memories, state, status). Only the public switch document and its own registration stay readable. The runner reads the switch first and returns before touching any private collection; if the switch is turned off in the middle of a run, the next 403 makes it re-read the switch and stop cleanly (a 403 while the switch is still ON is reported as a real failure, not hidden).
+* **GitHub Actions is not the safety mechanism.** The four jobs share one concurrency group, so GitHub may drop an older *pending* run when a newer one queues. That can only delay work: chat messages live in `botInbox` (a persisted queue) and deletion requests in `deletionRequests`, so the next run simply picks them up. Data safety comes from the data layer:
+  * **Memory (`botBrains`)**: every save is a conditional write on the `updateTime` that was read (optimistic locking). A stale copy is refused (`BrainConflictError`), never written over a newer memory or over a person that the deletion job just removed. A "forget me" is redone on the newer memory and no reply is sent until it is really saved.
+  * **No duplicates**: replies use the fixed id `r_{rowId}`, daily posts a fixed id per bot and Dhaka day, comments the fixed id `ai_{botId}` (one comment per bot per post); a second create answers 409 and is treated as "already done".
+  * **Account deletion** edits the memories and the runner's per-day chat counter with the same conditional write (up to 6 re-reads). If a document keeps changing, the job fails honestly and the request stays pending for the next run.
+* **Writes per day are not measurable** from this app (Firestore does not report them), so the panel shows "Not available" instead of an estimate. Reads are counted by the runner only; the Firebase console shows the real total.
 
 ## 7. Known limits
 

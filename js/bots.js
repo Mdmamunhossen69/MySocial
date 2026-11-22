@@ -8,7 +8,8 @@ import { DEFAULT_SETTINGS } from './auth.js';
 import { invalidateUser } from './utils.js';
 import { BOTS, BOT_DEFAULTS, botAvatar, botCover } from './bots-data.js';
 
-export const MAX_BOTS = 30; // rules allow bot_01 .. bot_30
+import { MAX_BOTS, nextBotId } from './bot-ids.js';
+export { MAX_BOTS, nextBotId };
 
 const profileFromBuiltIn = (b, i) => ({
   name: b.name, nameLower: b.name.toLowerCase(), username: b.username, bio: b.bio,
@@ -34,12 +35,6 @@ export async function seedBots() {
     created++;
   }
   return { created, existing: BOTS.length - created };
-}
-
-export function nextBotId(existing) {
-  const used = new Set(existing.map((b) => b.id));
-  for (let n = 1; n <= MAX_BOTS; n++) { const id = `bot_${String(n).padStart(2, '0')}`; if (!used.has(id)) return id; }
-  return null;
 }
 
 export async function createBot(existing, data) {

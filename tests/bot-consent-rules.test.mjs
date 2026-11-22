@@ -10,7 +10,7 @@ import { startMock } from './mock-firestore.mjs';
 import { BOTS } from '../js/bots-data.js';
 
 const exec = (args, env) => new Promise((resolve) => {
-  const c = spawn('node', args, { env: { ...process.env, ...env } });
+  const c = spawn('node', args, { env: { BOT_PILOT_ONLY: '0', ...process.env, ...env } });
   let stdout = '', stderr = '';
   c.stdout.on('data', (d) => { stdout += d; }); c.stderr.on('data', (d) => { stderr += d; });
   c.on('close', (status) => resolve({ status, stdout, stderr }));

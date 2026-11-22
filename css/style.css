@@ -414,3 +414,13 @@ progress { width: 100%; }
   .admin-role { display: none; }
   .admin-link { white-space: nowrap; flex: 0 0 auto; }
 }
+
+/* ---------- admin: pilot bots ---------- */
+.pilot-h { margin: 16px 2px 8px; }
+.pilot-grid { display: grid; gap: 4px; margin-top: 8px; }
+.pilot-form { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; margin: 8px 0; }
+.pilot-card { border-left: 4px solid var(--primary); }
+.danger-text { color: var(--danger); }
+.bot-row { padding: 8px 0; align-items: center; border-top: 1px solid var(--border, var(--hover)); }
+.bot-row:first-child { border-top: 0; }
+@media (max-width: 640px) { .pilot-card .row.gap.wrap > .row { width: 100%; } .pilot-card .btn { flex: 1 1 auto; } }
