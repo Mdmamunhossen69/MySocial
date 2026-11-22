@@ -103,6 +103,15 @@ At roughly 100–300 daily active users the free quota is usually enough; beyond
 * All user text is HTML-escaped before rendering; links get `rel="noopener noreferrer"`.
 * Privacy settings (profile visibility, who can message) are enforced in the UI only; user profile documents (name, bio, photo) are readable by every signed-in user because names must show on posts. Post and story visibility **is** enforced by the rules.
 
+### Pilot bots: kill switch, concurrency and duplicates (final audit)
+
+* **Kill switch covers reads and writes.** `settings/global.botsEnabled` must be exactly `true`. While it is not, the rules (`runnerOn()` for writes, `runnerReadOn()` for reads) deny the runner every private read (inbox pointers, bot chats and their messages, memories, state, status). Only the public switch document and its own registration stay readable. The runner reads the switch first and returns before touching any private collection; if the switch is turned off in the middle of a run, the next 403 makes it re-read the switch and stop cleanly (a 403 while the switch is still ON is reported as a real failure, not hidden).
+* **GitHub Actions is not the safety mechanism.** The four jobs share one concurrency group, so GitHub may drop an older *pending* run when a newer one queues. That can only delay work: chat messages live in `botInbox` (a persisted queue) and deletion requests in `deletionRequests`, so the next run simply picks them up. Data safety comes from the data layer:
+  * **Memory (`botBrains`)**: every save is a conditional write on the `updateTime` that was read (optimistic locking). A stale copy is refused (`BrainConflictError`), never written over a newer memory or over a person that the deletion job just removed. A "forget me" is redone on the newer memory and no reply is sent until it is really saved.
+  * **No duplicates**: replies use the fixed id `r_{rowId}`, daily posts a fixed id per bot and Dhaka day, comments the fixed id `ai_{botId}` (one comment per bot per post); a second create answers 409 and is treated as "already done".
+  * **Account deletion** edits the memories and the runner's per-day chat counter with the same conditional write (up to 6 re-reads). If a document keeps changing, the job fails honestly and the request stays pending for the next run.
+* **Writes per day are not measurable** from this app (Firestore does not report them), so the panel shows "Not available" instead of an estimate. Reads are counted by the runner only; the Firebase console shows the real total.
+
 ## 7. Known limits
 
 * Search is by name prefix (Firestore has no full-text search).

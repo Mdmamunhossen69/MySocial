@@ -42,7 +42,8 @@ function runnerCard(data, site, now) {
       <div>Runs today: <b>${day ? fmt(hb.runsToday) : 0}</b> · failed today: <b>${day ? fmt(hb.failedToday) : 0}</b> · failed in a row: <b>${hb ? fmt(hb.consecutiveFailures) : 0}</b></div>
       <div>Last successful run: <b>${hb ? agoText(hb.lastOkAt, now) : 'never'}</b> · last failure: <b>${hb && toMs(hb.lastFailAt) ? agoText(hb.lastFailAt, now) : 'never'}</b>${hb && hb.lastError ? ` (code <code>${esc(hb.lastError)}</code>)` : ''}</div>
       <div>Kill switch: ${botsOn ? tagHtml('ON') : tagHtml('OFF', 'danger')}${site.botsEnabled === undefined ? ' <span class="muted">(setting missing = OFF)</span>' : ''}</div>
-      <div>Reads today: <b>${botsOn && hb ? `${fmt(hb.reads)} of ${fmt(hb.readsCap || limits.dailyReads)}` : '—'}</b> ${b.state === 'stopped' ? tagHtml('budget reached, stopped', 'danger') : b.state === 'soft-limit' ? tagHtml('over 70%', 'danger') : b.state === 'ok' ? tagHtml('within budget') : ''}</div>
+      <div>Runner reads today (counted by the runner only): <b>${botsOn && hb ? `${fmt(hb.reads)} of ${fmt(hb.readsCap || limits.dailyReads)}` : '—'}</b> ${b.state === 'stopped' ? tagHtml('budget reached, stopped', 'danger') : b.state === 'soft-limit' ? tagHtml('over 70%', 'danger') : b.state === 'ok' ? tagHtml('within budget') : ''}</div>
+      <div data-writes>Writes today: <b>Not available</b> <span class="muted">(Firestore does not report them to this panel and nothing here estimates them)</span></div>
       ${hb && hb.quarantined && hb.quarantined.length ? `<div>${tagHtml('Memory quarantined', 'danger')} ${hb.quarantined.map(esc).join(', ')}</div>` : ''}
     </div>
     <p class="muted small">"Healthy" only means a run reported in recently and finished normally. Writes per day are not measured. Reads are counted by the runner itself (the Firebase console shows the real total).</p>

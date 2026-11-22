@@ -60,6 +60,12 @@ service cloud.firestore {
     function runnerOn() {
       return isBotRunner() && botsOn() && !isStaffUid(request.auth.uid);
     }
+    // The runner may READ bot data (inbox pointers, bot chats, memories, state) only while the kill switch is on, too. While it is
+    // off the runner can read nothing private: only the public switch document and its own registration stay readable, so no
+    // private chat data is read for nothing. A runner uid that is also staff loses its runner powers for reads as for writes.
+    function runnerReadOn() {
+      return isBotRunner() && botsOn() && !isStaffUid(request.auth.uid);
+    }
 
     // Not blocked and not under a temporary suspension.
     function notBanned() {
@@ -205,7 +211,7 @@ service cloud.firestore {
       allow write: if false; // create by hand in the Firebase console
     }
     match /botState/{id} {
-      allow read: if isBotRunner();
+      allow read: if runnerReadOn();
       allow write: if runnerOn();
     }
     // Independent memory of ONE smart pilot bot (see js/brain/memory.js). It holds only ids, counters and flags, never message
@@ -215,7 +221,7 @@ service cloud.firestore {
       return id in ['bot_01', 'bot_17', 'bot_19'];
     }
     match /botBrains/{botId} {
-      allow read: if isBotRunner() || isSuper();
+      allow read: if runnerReadOn() || isSuper();
       allow create, update: if runnerOn()
         && isPilotBrain(botId)
         && request.resource.data.keys().hasOnly(['v', 'botId', 'own', 'people', 'counters', 'updatedAt'])
@@ -232,7 +238,7 @@ service cloud.firestore {
     //  botStatus/runner       the runner's heartbeat (counters and times only, no content). Written only while the switch is ON like
     //                         every other runner write: while it is OFF the runner writes NOTHING and the panel says "paused".
     match /botStatus/{id} {
-      allow read: if isStaff() || (id == 'runner' && isBotRunner());   // the runner reads its own previous heartbeat
+      allow read: if isStaff() || (id == 'runner' && runnerReadOn());   // the runner reads its own previous heartbeat
       allow create, update: if (id == 'runner'
           && runnerOn()
           && request.resource.data.keys().hasOnly(['v', 'day', 'lastRunAt', 'lastFullRunAt', 'lastChatRunAt', 'lastOkAt', 'lastFailAt', 'lastError', 'consecutiveFailures', 'runsToday', 'failedToday', 'botsOn', 'reads', 'readsCap', 'quarantined', 'updatedAt'])
@@ -290,7 +296,7 @@ service cloud.firestore {
           || (request.resource.data.keys().hasOnly(['fromUid', 'botId', 'chatId', 'text', 'handled', 'createdAt'])
             && textOk(request.resource.data.text, 500))
         );
-      allow read: if isBotRunner() || isSuper();
+      allow read: if runnerReadOn() || isSuper();
       // the runner can only record progress. It can never change who/what/where a row points to, and it can only blank a
       // text, never write one. lastError is a short code, not free text.
       allow update: if runnerOn()
@@ -490,7 +496,7 @@ service cloud.firestore {
       allow get: if signedIn()
         && (resource == null || request.auth.uid in resource.data.members)
         // the bot-runner may open a private chat only when one member is an AI bot (it has to answer there)
-        || (isBotRunner() && resource != null && resource.data.type == 'private' && resource.data.members.hasAny(botIds()));
+        || (runnerReadOn() && resource != null && resource.data.type == 'private' && resource.data.members.hasAny(botIds()));
       allow list: if signedIn() && request.auth.uid in resource.data.members;
       allow create: if notBanned()
         && request.auth.uid in request.resource.data.members
@@ -517,7 +523,7 @@ service cloud.firestore {
         allow read: if (signedIn()
             && request.auth.uid in get(/databases/$(database)/documents/chats/$(chatId)).data.members)
           // bot-runner: only the recent history of a chat with an AI bot
-          || (isBotRunner()
+          || (runnerReadOn()
             && get(/databases/$(database)/documents/chats/$(chatId)).data.type == 'private'
             && get(/databases/$(database)/documents/chats/$(chatId)).data.members.hasAny(botIds()));
         allow create: if

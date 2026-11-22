@@ -179,6 +179,7 @@ async def main():
         txt = await pg.inner_text('#main')
         check('pilot dashboard shows the three pilot bots with the AI Bot badge', all(x in txt for x in ['TechTip Nova', 'Sky Watcher', 'Trivia Titan']) and 'AI Bot' in txt, txt[:200])
         check('runner health is judged from the heartbeat: healthy, runs, failures, reads', 'Healthy' in txt and 'Runs today: 7' in txt and 'failed today: 1' in txt and '1,234 of 6,000' in txt, txt[:600])
+        check('usage is honest: reads are labelled as counted by the runner only, writes say Not available (never an invented number)', 'Runner reads today (counted by the runner only)' in txt and 'Writes today: Not available' in txt, txt[:700])
         check('bot_01 card shows today counters and memory numbers only', 'Posts today: 1 of 1' in txt and 'comments: 2 of 6' in txt and '5 of 60 people' in txt and '1,500 of 40,000 bytes' in txt)
         check('a quarantined memory is shown as a problem with its error code', 'Memory: Quarantined' in txt and 'post-memory-owner' in txt)
         check('a pilot bot with no report yet says so (never "ok")', 'No report yet' in txt)

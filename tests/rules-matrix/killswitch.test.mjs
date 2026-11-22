@@ -18,11 +18,18 @@ const variant = (over) => { const seed = { ...SEED }; for (const [k, v] of Objec
 const runner = ACTORS.runner;
 const runnerWrites = CAPS.filter((c) => WRITES.has(c.op) && c.allow.includes('runner'));
 const runnerReads = CAPS.filter((c) => c.op === 'get' && c.allow.includes('runner'));
+// "Private" runner reads: the data the kill switch must protect (inbox pointers, bot chats and their messages, memories, state, status).
+// Public data (profiles, posts, announcements...) is readable by every signed-in account, the runner included, so it is not a kill-switch matter.
+const isPrivateRead = (c) => /^(botInbox|botState|botBrains|botStatus|chats)\//.test(c.path);
+const privateReads = runnerReads.filter(isPrivateRead);
+const ownReads = runnerReads.filter((c) => c.path.startsWith('botRunners/') || c.path.startsWith('settings/'));
 const verdicts = (db, caps, ast) => caps.map((c) => [c, runCase(c, 'runner', runner, db, ast).allowed]);
 
 test('there are runner write capabilities to test (sanity)', () => {
   assert.ok(runnerWrites.length >= 15, `only ${runnerWrites.length}`);
-  assert.ok(runnerReads.length >= 5, `only ${runnerReads.length}`);
+  assert.ok(runnerReads.length >= 8, `only ${runnerReads.length}`);
+  assert.ok(privateReads.length >= 7, `only ${privateReads.length} private runner reads`);
+  assert.ok(ownReads.length >= 2, 'the runner must be able to read its own registration and the switch');
 });
 
 test('ON: every runner write of the matrix is allowed', () => {
@@ -42,8 +49,15 @@ for (const [label, over] of Object.entries(OFF_STATES)) {
     const bad = verdicts(variant(over), runnerWrites).filter(([, allowed]) => allowed).map(([c]) => `${c.name} (${c.op} ${c.path})`);
     assert.deepEqual(bad, [], `still allowed while bots are not explicitly ON:\n${bad.join('\n')}`);
   });
-  test(`OFF (${label}): the runner can still READ (it needs to read the switch itself) and users are unaffected`, () => {
-    for (const [c, allowed] of verdicts(variant(over), runnerReads)) assert.equal(allowed, true, c.name);
+  test(`OFF (${label}): the runner can read NOTHING private (inbox, bot chats, memories, state); only its own registration and the public switch`, () => {
+    const bad = verdicts(variant(over), privateReads).filter(([, allowed]) => allowed).map(([c]) => `${c.name} (${c.op} ${c.path})`);
+    assert.deepEqual(bad, [], `still readable by the runner while bots are not explicitly ON:\n${bad.join('\n')}`);
+    for (const [c, allowed] of verdicts(variant(over), ownReads)) assert.equal(allowed, true, `${c.name} must stay readable (the runner needs it to see the switch)`);
+    // users are unaffected: they still read their own chats, super admin still reads the inbox and memories
+    const readChat = CAPS.find((c) => c.name === 'Open a chat between u1 and a bot');
+    assert.equal(runCase(readChat, 'user', ACTORS.user, variant(over)).allowed, true, 'a user must still open their own chat');
+    const readBrain = CAPS.find((c) => c.name === 'Read a pilot bot memory');
+    assert.equal(runCase(readBrain, 'super', ACTORS.super, variant(over)).allowed, true, 'super admin keeps read access to memories');
     // the settings document stays public
     const readSettings = CAPS.find((c) => c.name.startsWith('Read global settings'));
     if (over['settings/global']) assert.equal(runCase(readSettings, 'anon', ACTORS.anon, variant(over)).allowed, true);
@@ -89,6 +103,12 @@ test('RUNNER=STAFF: a runner uid that is also in /admins behaves exactly like th
   for (const [c, got] of runnerOnly) assert.equal(got, false, `runner+admin must not use the runner path: ${c.name}`);
 });
 
+test('RUNNER=STAFF: a runner uid that is also staff cannot read private bot data either (reads follow the same rule as writes)', () => {
+  const asAdmin = variant({ 'admins/run': { role: 'admin' } });
+  const bad = verdicts(asAdmin, privateReads.filter((c) => !c.allow.includes('admin'))).filter(([, allowed]) => allowed).map(([c]) => `${c.name} (${c.op} ${c.path})`);
+  assert.deepEqual(bad, [], bad.join('\n'));
+});
+
 test('RUNNER=STAFF: a super admin cannot turn the runner account into staff', () => {
   const c = CAPS.find((x) => x.name === 'Make the bot-runner account staff');
   assert.equal(runCase(c, 'super', ACTORS.super, buildDb(SEED)).allowed, false);
@@ -100,16 +120,25 @@ const MUTATIONS = [
   ['staff may comment as a bot while the kill switch is off', "((runnerOn() || (isAdmin() && botsOn()))   // the kill switch stops staff acting AS a bot too\n            && isBotUser(request.resource.data.uid)\n            && request.resource.data.get('ai'", "((runnerOn() || isAdmin())\n            && isBotUser(request.resource.data.uid)\n            && request.resource.data.get('ai'"],
   ['the heartbeat may be written while the kill switch is off', "(id == 'runner'\n          && runnerOn()", "(id == 'runner'\n          && isBotRunner()"],
   ['bot status may be written while the kill switch is off', "|| (isPilotBrain(id)\n          && runnerOn()\n          && request.resource.data.keys().hasOnly(['v', 'botId'", "|| (isPilotBrain(id)\n          && isBotRunner()\n          && request.resource.data.keys().hasOnly(['v', 'botId'"],
-  ['kill switch ignored', "return isBotRunner() && botsOn() && !isStaffUid(request.auth.uid);", "return isBotRunner() && !isStaffUid(request.auth.uid);"],
+  ['kill switch ignored', "function runnerOn() {\n      return isBotRunner() && botsOn() && !isStaffUid(request.auth.uid);", "function runnerOn() {\n      return isBotRunner() && !isStaffUid(request.auth.uid);"],
   ['missing botsEnabled counts as ON', ".data.get('botsEnabled', false) == true;", ".data.get('botsEnabled', true) == true;"],
   ['any truthy botsEnabled counts as ON', ".data.get('botsEnabled', false) == true;", ".data.get('botsEnabled', false) != false;"],
-  ['a runner that is also staff keeps runner power', "return isBotRunner() && botsOn() && !isStaffUid(request.auth.uid);", "return isBotRunner() && botsOn();"]
+  ['the runner may read while the kill switch is off (helper)', "function runnerReadOn() {\n      return isBotRunner() && botsOn() && !isStaffUid(request.auth.uid);", "function runnerReadOn() {\n      return isBotRunner() && !isStaffUid(request.auth.uid);"],
+  ['the runner reads the inbox while the kill switch is off', "allow read: if runnerReadOn() || isSuper();\n      // the runner can only record progress.", "allow read: if isBotRunner() || isSuper();\n      // the runner can only record progress."],
+  ['the runner reads bot memories while the kill switch is off', "allow read: if runnerReadOn() || isSuper();\n      allow create, update: if runnerOn()\n        && isPilotBrain(botId)", "allow read: if isBotRunner() || isSuper();\n      allow create, update: if runnerOn()\n        && isPilotBrain(botId)"],
+  ['the runner reads chat messages while the kill switch is off', "|| (runnerReadOn()\n            && get(/databases/$(database)/documents/chats/$(chatId)).data.type == 'private'", "|| (isBotRunner()\n            && get(/databases/$(database)/documents/chats/$(chatId)).data.type == 'private'"],
+  ['the runner opens private bot chats while the kill switch is off', "|| (runnerReadOn() && resource != null && resource.data.type == 'private'", "|| (isBotRunner() && resource != null && resource.data.type == 'private'"],
+  ['the runner reads its state while the kill switch is off', "match /botState/{id} {\n      allow read: if runnerReadOn();", "match /botState/{id} {\n      allow read: if isBotRunner();"],
+  ['a runner that is also staff keeps runner power', "function runnerOn() {\n      return isBotRunner() && botsOn() && !isStaffUid(request.auth.uid);", "function runnerOn() {\n      return isBotRunner() && botsOn();"],
+  ['a runner that is also staff keeps read power', "function runnerReadOn() {\n      return isBotRunner() && botsOn() && !isStaffUid(request.auth.uid);", "function runnerReadOn() {\n      return isBotRunner() && botsOn();"]
 ];
 const failuresOf = (text) => {
   const ast = loadAst(text);
   let n = 0;
   for (const over of [{}, ...Object.values(OFF_STATES)]) for (const [, allowed] of verdicts(variant(over), runnerWrites, ast)) if (allowed !== (over === undefined || Object.keys(over).length === 0)) n++;
   for (const [c] of verdicts(variant({ 'admins/run': { role: 'admin' } }), runnerWrites.filter((x) => !x.allow.includes('admin')), ast).filter(([, a]) => a)) { void c; n++; }
+  for (const over of Object.values(OFF_STATES)) for (const [, allowed] of verdicts(variant(over), privateReads, ast)) if (allowed) n++;
+  for (const [, allowed] of verdicts(variant({ 'admins/run': { role: 'admin' } }), privateReads.filter((c) => !c.allow.includes('admin')), ast)) if (allowed) n++;
   for (const who of ['admin', 'super']) for (const over of Object.values(OFF_STATES)) for (const c of STAFF_BOT_CAPS) if (runCase(c, who, ACTORS[who], variant(over), ast).allowed) n++;
   return n;
 };

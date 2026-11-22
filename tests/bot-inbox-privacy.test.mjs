@@ -160,7 +160,7 @@ test('retention: rows older than 7 days are removed once a day, after safety che
   } finally { await m.close(); }
 });
 
-test('kill switch is enforced by the RULES: no settings doc / false / not-true / runner that is also staff = no writes', async () => {
+test('kill switch is enforced by the RULES: no settings doc / false / not-true / runner that is also staff = no writes and no private reads', async () => {
   const DOCS = '/v1/projects/test-proj/databases/(default)/documents';
   const probe = async (m) => {
     const si = await (await fetch(`${m.url}/v1/accounts:signInWithPassword`, { method: 'POST', body: JSON.stringify({ password: 'secret' }), headers: { 'Content-Type': 'application/json' } })).json();
@@ -185,7 +185,7 @@ test('kill switch is enforced by the RULES: no settings doc / false / not-true /
       const p = await probe(m);
       assert.equal(await p.mark() === 403, denied, `${name}: marking an inbox row`);
       assert.equal(await p.state() === 403, denied, `${name}: writing runner state`);
-      assert.equal(await p.read(), 200, `${name}: the runner may still READ its inbox (reads are not the kill switch)`);
+      assert.equal(await p.read() === 403, denied, `${name}: the runner may read its inbox only while bots are explicitly ON (and it is not staff)`);
     } finally { await m.close(); }
   }
 });

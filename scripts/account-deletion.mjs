@@ -12,7 +12,7 @@
 //   5. mark the request done + write an admin log entry
 //
 // Deleted: Auth user, users/{uid} (+saved), their posts (+comments), reels, stories, friend requests,
-// friendships, follows, notifications (to/from), bot-chat inbox, bot activity logs that name their chat, the person's entry in each pilot bot's memory (botBrains), private chats (+messages), groups they alone belong to.
+// friendships, follows, notifications (to/from), bot-chat inbox, bot activity logs that name their chat, the person's entry in each pilot bot's memory (botBrains, rewritten with optimistic locking) and the runner's per-day chat counter, private chats (+messages), groups they alone belong to.
 // Removed from: group chats and shared groups (membership only).
 // NOT removed (honest limits): comments they wrote on OTHER people's posts, their reaction on others' posts,
 // copies of their name inside other people's documents (shared posts, chat previews), reports about them,
@@ -20,7 +20,7 @@
 // This app stores no files in Cloud Storage (images are inside Firestore docs), so there is nothing to delete there.
 //
 // Env: FIREBASE_SERVICE_ACCOUNT, DRY_RUN=1, FS_URL, IDT_URL, TOKEN_URL (the last three are for tests).
-import { createClient, eq, arrayContains } from './lib/firestore-rest.mjs';
+import { createClient, eq, arrayContains, revOf, isConflict } from './lib/firestore-rest.mjs';
 import { PILOT_BOT_IDS } from '../js/brain/vocab.js';
 import { parseServiceAccount, makeTokenGetter } from './lib/google-auth.mjs';
 
@@ -60,6 +60,31 @@ async function dropCollection(path) {
   throw new Error(`Could not empty ${path}`);
 }
 
+// Read-modify-write with OPTIMISTIC LOCKING: the write only succeeds when the document is still the version that was read. If the bot runner
+// (or anything else) changed it in between, it is read again and the person is removed from THAT version, up to 6 times. So a deleted person
+// can never be written back by a stale copy, and nothing newer is overwritten. Never relies on a scheduler to keep two jobs apart.
+async function updateConditionally(path, change) {
+  for (let i = 0; i < 6; i++) {
+    const d = await fs.get(path);
+    if (!d) return false;
+    const { id, path: p, ...doc } = d; void id; void p;
+    if (!change(doc)) return false;                    // nothing to remove: no write at all
+    if (DRY) return true;
+    try { await fs.set(path, doc, { ifUpdateTime: revOf(d) }); return true; }
+    catch (e) { if (!isConflict(e)) throw e; }          // changed meanwhile: read again
+  }
+  throw new Error(`${path} kept changing while it was being cleaned (the request stays pending and is retried)`);
+}
+const removeFromMemory = (botId, uid) => updateConditionally(`botBrains/${botId}`, (doc) => {
+  if (!doc.people || typeof doc.people !== 'object' || !(uid in doc.people)) return false;
+  delete doc.people[uid]; return true;
+});
+const removeFromRunnerState = (uid) => updateConditionally('botState/runner', (doc) => {
+  let daily; try { daily = typeof doc.daily === 'string' ? JSON.parse(doc.daily) : null; } catch { return false; }
+  if (!daily || !daily.chat || typeof daily.chat !== 'object' || !(uid in daily.chat)) return false;
+  delete daily.chat[uid]; doc.daily = JSON.stringify(daily); return true;
+});
+
 async function purge(uid) {
   const counts = {};
   const add = (k, n) => { counts[k] = (counts[k] || 0) + n; };
@@ -90,11 +115,10 @@ async function purge(uid) {
   await drain('botInbox', 'botInbox', eq('fromUid', uid));
   // the smart pilot bots keep their own memory (botBrains/{botId}); the person is removed from every one of them
   for (const botId of PILOT_BOT_IDS) {
-    const d = await fs.get(`botBrains/${botId}`);
-    if (!d || !d.people || typeof d.people !== 'object' || !(uid in d.people)) continue;
-    if (!DRY) { const { id, path, ...doc } = d; void id; void path; delete doc.people[uid]; await fs.set(`botBrains/${botId}`, doc); }
-    add('botMemories', 1);
+    if (await removeFromMemory(botId, uid)) add('botMemories', 1);
   }
+  // the bot runner counts a person's chat messages per day under their uid in botState/runner (daily.chat). Remove that key too.
+  if (await removeFromRunnerState(uid)) add('botState', 1);
   // bot activity logs keep the id of the chat a bot answered in, and that id contains the person's uid (a pseudonymous trace)
   for (let n = 1; n <= 30; n++) {
     const chatId = pairId(uid, `bot_${String(n).padStart(2, '0')}`);

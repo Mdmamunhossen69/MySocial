@@ -62,7 +62,7 @@ test('botBrains: only the three pilot bots, only the runner writes (kill switch 
   assert.match(b, /isPilotBrain\(botId\)/); assert.match(fn('isPilotBrain'), /\['bot_01', 'bot_17', 'bot_19'\]/);
   assert.match(b, /allow create, update: if runnerOn\(\)/); assert.match(b, /request\.resource\.data\.botId == botId/);
   assert.match(b, /hasOnly\(\['v', 'botId', 'own', 'people', 'counters', 'updatedAt'\]\)/);
-  assert.match(b, /allow read: if isBotRunner\(\) \|\| isSuper\(\);/); assert.match(b, /allow delete: if isSuper\(\);/);
+  assert.match(b, /allow read: if runnerReadOn\(\) \|\| isSuper\(\);/); assert.match(b, /allow delete: if isSuper\(\);/);
 });
 
 test('permanent deletion requests: super admin only, never staff or bots', () => {
@@ -110,7 +110,7 @@ test('AI bots: runner and admin can only act as bots, and only with the owner\'s
   assert.match(posts, /request\.resource\.data\.videoUrl == ''/, 'bots never post video');
   assert.match(posts, /hasOnly\(botIds\(\)\)/, 'the runner may only set bot-keyed reactions');
   // the runner is not allowed to write anything but bot content
-  for (const col of ['botState', 'botInbox']) assert.match(block(col), /isBotRunner\(\)/);
+  for (const col of ['botState', 'botInbox']) assert.match(block(col), /runnerReadOn\(\)/);
 });
 
 test('comments can be switched off by staff and are enforced for everybody', () => {
@@ -137,6 +137,6 @@ test('admin logs: only as yourself, with your real role and server time; reactio
 
 test('bot-runner can read ONLY private chats that include an AI bot (it must read them to answer)', () => {
   const chats = block('chats');
-  assert.match(chats, /isBotRunner\(\) && resource != null && resource\.data\.type == 'private' && resource\.data\.members\.hasAny\(botIds\(\)\)/);
-  assert.match(chats, /isBotRunner\(\)\s*&& get\(.*?chats\/\$\(chatId\)\)\.data\.type == 'private'\s*&& get\(.*?\)\.data\.members\.hasAny\(botIds\(\)\)/s);
+  assert.match(chats, /runnerReadOn\(\) && resource != null && resource\.data\.type == 'private' && resource\.data\.members\.hasAny\(botIds\(\)\)/);
+  assert.match(chats, /runnerReadOn\(\)\s*&& get\(.*?chats\/\$\(chatId\)\)\.data\.type == 'private'\s*&& get\(.*?\)\.data\.members\.hasAny\(botIds\(\)\)/s);
 });

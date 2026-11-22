@@ -47,7 +47,31 @@ export const TRIVIA = [
   Q('q-html', 'tech', 'What does the "HT" in HTML stand for?', 'HTML-এর "HT" কিসের সংক্ষেপ?', 'HyperText', 'হাইপারটেক্সট', ['hypertext', 'hyper text', 'হাইপারটেক্সট', 'হাইপার টেক্সট'], null, null),
   Q('q-football', 'sports', 'How many players from one team are on the field in a football (soccer) match?', 'ফুটবল ম্যাচে এক দলের কয়জন খেলোয়াড় মাঠে থাকে?', 'Eleven', 'এগারো জন', ['eleven', '11', 'এগারো', '১১'], null, null),
   Q('q-olympic', 'sports', 'How many rings are in the Olympic symbol?', 'অলিম্পিক প্রতীকে কয়টি বৃত্ত?', 'Five', 'পাঁচটি', ['five', '5', 'পাঁচ', '৫'], null, null),
-  Q('q-chess', 'sports', 'How many pieces does each player start with in chess?', 'দাবায় প্রতিটি খেলোয়াড় কয়টি ঘুঁটি নিয়ে শুরু করে?', 'Sixteen', 'ষোলোটি', ['sixteen', '16', 'ষোল', '১৬'], null, null)
+  Q('q-chess', 'sports', 'How many pieces does each player start with in chess?', 'দাবায় প্রতিটি খেলোয়াড় কয়টি ঘুঁটি নিয়ে শুরু করে?', 'Sixteen', 'ষোলোটি', ['sixteen', '16', 'ষোল', '১৬'], null, null),
+  // ---- added in the final audit (G): every answer is a stable, well-known fact ----
+  Q('q-france', 'geography', 'What is the capital city of France?', 'ফ্রান্সের রাজধানী শহর কোনটি?', 'Paris', 'প্যারিস', ['paris', 'প্যারিস'], null, null),
+  Q('q-egypt', 'geography', 'What is the capital city of Egypt?', 'মিশরের রাজধানী শহর কোনটি?', 'Cairo', 'কায়রো', ['cairo', 'কায়রো'], null, null),
+  Q('q-brazil', 'geography', 'What is the capital city of Brazil?', 'ব্রাজিলের রাজধানী শহর কোনটি?', 'Brasília', 'ব্রাসিলিয়া', ['brasilia', 'brasília', 'ব্রাসিলিয়া'], 'Many people guess Rio de Janeiro or São Paulo, but Brasília was built to be the capital.', 'অনেকে রিও ডি জেনেইরো বা সাও পাউলো ভাবেন, কিন্তু ব্রাসিলিয়া রাজধানী হিসেবেই গড়া হয়েছিল।'),
+  Q('q-india', 'geography', 'What is the capital city of India?', 'ভারতের রাজধানী শহর কোনটি?', 'New Delhi', 'নয়াদিল্লি', ['new delhi', 'delhi', 'নয়াদিল্লি', 'নয়া দিল্লি', 'দিল্লি'], null, null),
+  Q('q-nepal', 'geography', 'What is the capital city of Nepal?', 'নেপালের রাজধানী শহর কোনটি?', 'Kathmandu', 'কাঠমান্ডু', ['kathmandu', 'কাঠমান্ডু', 'কাঠমাণ্ডু'], null, null),
+  Q('q-vatican', 'geography', 'Which is the smallest country in the world by area?', 'আয়তনে বিশ্বের সবচেয়ে ছোট দেশ কোনটি?', 'Vatican City', 'ভ্যাটিকান সিটি', ['vatican', 'ভ্যাটিকান'], 'It sits inside the city of Rome.', 'এটা রোম শহরের ভেতরেই অবস্থিত।'),
+  Q('q-nucleus', 'science', 'What is the center of an atom called?', 'পরমাণুর কেন্দ্রকে কী বলে?', 'The nucleus', 'নিউক্লিয়াস', ['nucleus', 'নিউক্লিয়াস', 'নিউক্লিয়ার কেন্দ্র'], null, null),
+  Q('q-vitd', 'science', 'Which vitamin can your skin make when it is in sunlight?', 'রোদে থাকলে ত্বক কোন ভিটামিন তৈরি করতে পারে?', 'Vitamin D', 'ভিটামিন ডি', ['vitamin d', 'ভিটামিন ডি', 'ভিটামিন-ডি'], null, null),
+  Q('q-sodium', 'science', 'What is the chemical symbol for sodium?', 'সোডিয়ামের রাসায়নিক সংকেত কী?', 'Na', 'Na', ['na'], null, null),
+  Q('q-gravity', 'science', 'What force pulls objects toward the Earth and keeps us on the ground?', 'কোন বল বস্তুকে পৃথিবীর দিকে টানে এবং আমাদের মাটিতে ধরে রাখে?', 'Gravity', 'মহাকর্ষ (অভিকর্ষ)', ['gravity', 'gravitation', 'মহাকর্ষ', 'অভিকর্ষ', 'মাধ্যাকর্ষণ'], null, null),
+  Q('q-freeze', 'science', 'At sea level, at what temperature in Celsius does water freeze?', 'সমুদ্রপৃষ্ঠে পানি কত ডিগ্রি সেলসিয়াসে জমে বরফ হয়?', '0 degrees Celsius', '০ ডিগ্রি সেলসিয়াস', ['0', 'zero', '০', 'শূন্য'], null, null),
+  Q('q-ostrich', 'animals', 'Which is the largest bird in the world?', 'বিশ্বের সবচেয়ে বড় পাখি কোনটি?', 'The ostrich', 'উটপাখি', ['ostrich', 'উটপাখি', 'উট পাখি'], 'It cannot fly, but it can run very fast.', 'এটা উড়তে পারে না, কিন্তু খুব জোরে দৌড়াতে পারে।'),
+  Q('q-insect', 'animals', 'How many legs does an insect have?', 'একটি পতঙ্গের কয়টি পা?', 'Six', 'ছয়টি', ['six', '6', 'ছয়', '৬'], 'Spiders have eight, so they are not insects.', 'মাকড়সার আটটি, তাই ওরা পতঙ্গ নয়।'),
+  Q('q-bat', 'animals', 'Which is the only mammal that can truly fly?', 'কোন স্তন্যপায়ী প্রাণী সত্যিকার অর্থে উড়তে পারে?', 'The bat', 'বাদুড়', ['bat', 'bats', 'বাদুড়', 'বাদুর'], 'A flying squirrel only glides.', 'উড়ুক্কু কাঠবিড়ালি শুধু ভেসে চলে।'),
+  Q('q-octagon', 'math', 'How many sides does an octagon have?', 'অষ্টভুজের কয়টি বাহু?', 'Eight', 'আটটি', ['eight', '8', 'আট', '৮'], 'A stop sign is usually an octagon.', 'স্টপ সাইন সাধারণত অষ্টভুজ হয়।'),
+  Q('q-minutes', 'math', 'How many minutes are there in one day?', 'একদিনে কত মিনিট?', '1,440', '১,৪৪০', ['1440', '1,440', '১৪৪০', '১,৪৪০'], 'That is 24 hours times 60 minutes.', '২৪ ঘণ্টা গুণ ৬০ মিনিট।'),
+  Q('q-usb', 'tech', 'What does "USB" stand for?', '"USB"-এর পূর্ণরূপ কী?', 'Universal Serial Bus', 'ইউনিভার্সাল সিরিয়াল বাস', ['universal serial bus', 'ইউনিভার্সাল সিরিয়াল বাস'], null, null),
+  Q('q-cpu', 'tech', 'What does "CPU" stand for?', '"CPU"-এর পূর্ণরূপ কী?', 'Central Processing Unit', 'সেন্ট্রাল প্রসেসিং ইউনিট', ['central processing unit', 'সেন্ট্রাল প্রসেসিং ইউনিট'], 'It is often called the brain of a computer.', 'একে প্রায়ই কম্পিউটারের মস্তিষ্ক বলা হয়।'),
+  Q('q-fruit', 'bangladesh', 'Which fruit is the national fruit of Bangladesh?', 'বাংলাদেশের জাতীয় ফল কোনটি?', 'The jackfruit', 'কাঁঠাল', ['jackfruit', 'jack fruit', 'কাঁঠাল', 'কাঠাল'], null, null),
+  Q('q-bird', 'bangladesh', 'Which bird is the national bird of Bangladesh?', 'বাংলাদেশের জাতীয় পাখি কোনটি?', 'The Oriental magpie-robin (Doyel)', 'দোয়েল', ['doyel', 'dayel', 'magpie-robin', 'magpie robin', 'দোয়েল'], null, null),
+  Q('q-taka', 'bangladesh', 'What is the currency of Bangladesh?', 'বাংলাদেশের মুদ্রার নাম কী?', 'The Taka', 'টাকা', ['taka', 'টাকা'], null, null),
+  Q('q-victory', 'bangladesh', 'On which date is Victory Day of Bangladesh celebrated?', 'বাংলাদেশের বিজয় দিবস কত তারিখে পালিত হয়?', '16 December', '১৬ ডিসেম্বর', ['16 december', 'december 16', '16 dec', '১৬ ডিসেম্বর'], null, null),
+  Q('q-26mar', 'bangladesh', 'On which date is Independence Day of Bangladesh celebrated?', 'বাংলাদেশের স্বাধীনতা দিবস কত তারিখে পালিত হয়?', '26 March', '২৬ মার্চ', ['26 march', 'march 26', '26 mar', '২৬ মার্চ'], null, null),
 ];
 export const TRIVIA_BY_ID = new Map(TRIVIA.map((q) => [q.id, q]));
 export const TRIVIA_CATS = ['geography', 'bangladesh', 'science', 'space', 'animals', 'math', 'tech', 'sports', 'culture'];
